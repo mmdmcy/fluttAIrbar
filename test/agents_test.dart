@@ -213,6 +213,62 @@ void main() {
       expect(shown['detail'], contains('3 of 6 in place'));
     });
 
+    test('a link counts for the collection its target is in', () {
+      // Both collections hold draft-message; every link points to the
+      // team's copy, so myskills' is not linked and its use is the team's.
+      final shown = report(
+        'home=/home/u\n'
+        'collection=~/Documents/github/myskills|d29a621\n'
+        'collection=~/Documents/team/skills|b1c2d3e\n'
+        'skill=~/Documents/github/myskills/draft-message|Write a message\n'
+        'skill=~/Documents/team/skills/draft-message|Write a message\n'
+        'agent=claude|~/.claude/skills\n'
+        'agent=opencode|~/.config/opencode/skills\n'
+        'entry=~/.claude/skills|draft-message|link:/home/u/Documents/team/skills/draft-message\n'
+        'used=claude|draft-message|3\n',
+      );
+      Map<String, Object?> rowIn(String collection) =>
+          (shown['skills'] as List).cast<Map<String, Object?>>().firstWhere(
+            (row) =>
+                row['name'] == 'draft-message' &&
+                row['collection'] == collection,
+          );
+      final team = rowIn('~/Documents/team/skills');
+      final mine = rowIn('~/Documents/github/myskills');
+      expect(team['agents'], {
+        'claude': 'linked',
+        'opencode': 'via ~/.claude/skills',
+      });
+      expect((team['used'] as Map)['claude'], 3);
+      expect(mine['agents'], {
+        'claude': 'link -> ~/Documents/team/skills/draft-message',
+        'opencode': 'missing',
+      });
+      expect((mine['used'] as Map)['claude'], 0);
+      expect(shown['detail'], contains('2 of 2 in place'));
+      // Each collection's line shows its own row.
+      final text = textReport(shown).split('\n');
+      final lines = text.where((line) => line.contains('draft-message'));
+      expect(lines.first, contains('claude link -> ~/Documents/team/skills'));
+      expect(lines.last, contains('claude linked (used 3)'));
+      // Install links a name once: the team's is in place for both agents,
+      // so myskills' copy is neither linked beside it nor put in its way.
+      final plan = installPlan(
+        device: 'a',
+        report: shown,
+        settings: SkillSettings(collections: _collections),
+        table: SkillSettings().agentTable(),
+        names: const [],
+        all: true,
+      );
+      expect(plan.steps, isEmpty);
+      expect(plan.refused, isEmpty);
+      expect(plan.inPlace, [
+        'claude: draft-message',
+        'opencode: draft-message via ~/.claude/skills',
+      ]);
+    });
+
     test('a shared instructions file the device lacks is noticed', () {
       final missing = report(
         'home=/home/u\nshared=missing\n',

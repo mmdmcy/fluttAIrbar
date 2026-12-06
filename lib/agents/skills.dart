@@ -288,27 +288,54 @@ Map<String, Object?> buildReport({
   List<Map<String, Object?>> skillsOf(Map<String, Object?> collection) =>
       collection['skills'] as List<Map<String, Object?>>;
 
-  // The link's target decides: into the collection, or elsewhere.
+  // The link's target decides: into a collection, or elsewhere. Two
+  // collections can hold a skill of the same name; the link counts for the
+  // one its target resolves into, and for the other it is a link elsewhere.
+  String? collectionOf(String name, String target) {
+    for (final collection in found.values) {
+      if (skillsOf(collection).any((skill) => skill['name'] == name) &&
+          _trimSlash(target) ==
+              '${expand(collection['path'] as String)}/$name') {
+        return collection['path'] as String;
+      }
+    }
+    return null;
+  }
+
+  final linkedInto = <String, Map<String, String>>{
+    for (final entry in probe.dirs.entries)
+      entry.key: {
+        for (final item in entry.value.entries)
+          if (item.value.startsWith('link:'))
+            if (collectionOf(item.key, item.value.substring(5))
+                case final String collection)
+              item.key: collection,
+      },
+  };
   final dirs = <String, Map<String, String>>{
     for (final entry in probe.dirs.entries)
       entry.key: {
         for (final item in entry.value.entries)
           item.key: switch (item.value) {
             final kind when kind.startsWith('link:') =>
-              found.values.any(
-                    (collection) =>
-                        skillsOf(
-                          collection,
-                        ).any((skill) => skill['name'] == item.key) &&
-                        _trimSlash(kind.substring(5)) ==
-                            '${expand(collection['path'] as String)}/${item.key}',
-                  )
+              linkedInto[entry.key]!.containsKey(item.key)
                   ? 'linked'
                   : 'link -> ${tilde(kind.substring(5))}',
             final kind => kind,
           },
       },
   };
+  // What [dir] holds under [name], as seen from [collection]'s skill: a
+  // link into another collection is a link elsewhere for this one.
+  String? stateIn(String dir, String name, String collection) {
+    final state = dirs[dir]?[name];
+    if (state != 'linked' || linkedInto[dir]![name] == collection) {
+      return state;
+    }
+    final target = probe.dirs[dir]![name]!.substring(5);
+    return 'link -> ${tilde(target)}';
+  }
+
   final agents = <Map<String, Object?>>[
     for (final agent in table.where((a) => probe.present.contains(a.id)))
       {
@@ -331,24 +358,35 @@ Map<String, Object?> buildReport({
   ];
   bool isOff(String agent, String name) => off[agent]?.contains(name) ?? false;
   // A collection skill linked in another folder the agent reads.
-  String? via(Map<String, Object?> entry, String name) {
+  String? via(Map<String, Object?> entry, String name, String collection) {
     for (final dir in entry['reads'] as List<String>) {
-      if (dirs[dir]?[name] == 'linked') return dir;
+      if (stateIn(dir, name, collection) == 'linked') return dir;
     }
     return null;
+  }
+
+  // Whether the agent reads [name] from another collection than
+  // [collection]: its sessions that loaded the skill loaded that one.
+  bool elsewhere(Map<String, Object?> entry, String name, String collection) {
+    for (final dir in [entry['dir'] as String, ...entry['reads'] as List]) {
+      final into = linkedInto[dir]?[name];
+      if (into != null && into != collection) return true;
+    }
+    return false;
   }
 
   final rows = <Map<String, Object?>>[];
   for (final collection in found.values) {
     for (final skill in skillsOf(collection)) {
       final name = skill['name'] as String;
+      final path = collection['path'] as String;
       final states = <String, String>{};
       final counts = <String, int>{};
       for (final entry in agents) {
         final id = entry['agent'] as String;
         final offHere = isOff(id, name);
-        final installed = (entry['installed'] as Map<String, String>)[name];
-        final through = via(entry, name);
+        final installed = stateIn(entry['dir'] as String, name, path);
+        final through = via(entry, name, path);
         states[id] = switch ((installed, through)) {
           (final String state, _) when offHere =>
             '$state, but off in skills.toml',
@@ -360,7 +398,10 @@ Map<String, Object?> buildReport({
           (null, null) when offHere => 'off',
           (null, null) => 'missing',
         };
-        counts[id] = probe.used[(id, name)] ?? 0;
+        final linkedHere = installed == 'linked' || through != null;
+        counts[id] = !linkedHere && elsewhere(entry, name, path)
+            ? 0
+            : probe.used[(id, name)] ?? 0;
       }
       rows.add({
         'name': name,
@@ -397,11 +438,24 @@ Map<String, Object?> buildReport({
       }
     }
   }
-  final inPlace = rows
-      .expand((row) => (row['agents'] as Map<String, String>).values)
-      .where((state) => state.startsWith('linked') || state.startsWith('via '))
-      .length;
-  final wanted = rows.length * agents.length;
+  // Counted per skill name: an agent reads one skill of a name, whichever
+  // collection it comes from.
+  bool placed(String state) =>
+      state.startsWith('linked') || state.startsWith('via ');
+  final names = {for (final row in rows) row['name'] as String};
+  var inPlace = 0;
+  for (final name in names) {
+    for (final entry in agents) {
+      if (rows.any(
+        (row) =>
+            row['name'] == name &&
+            placed((row['agents'] as Map<String, String>)[entry['agent']]!),
+      )) {
+        inPlace++;
+      }
+    }
+  }
+  final wanted = names.length * agents.length;
   final present = found.values.where((c) => c['state'] != 'missing').length;
   return {
     'schema_version': skillsSchema,
@@ -524,9 +578,13 @@ Plan installPlan({
     );
   }
   final rows = (report['skills'] as List).cast<Map<String, Object?>>();
-  final chosen = rows
-      .where((row) => all || names.contains(row['name']))
-      .toList();
+  final chosen = [
+    for (final name in {
+      for (final row in rows)
+        if (all || names.contains(row['name'])) row['name'] as String,
+    })
+      _rowFor(rows, name)!,
+  ];
   for (final name in names) {
     if (!rows.any((row) => row['name'] == name)) {
       throw SkillsError(
@@ -651,6 +709,22 @@ Plan installPlan({
   );
 }
 
+/// The row of [name] to act on. Two collections can hold a skill of the
+/// same name, and an agent reads one of them: the one an agent here has
+/// linked, else the first.
+Map<String, Object?>? _rowFor(List<Map<String, Object?>> rows, String name) {
+  final named = rows.where((row) => row['name'] == name);
+  return named
+          .where(
+            (row) => (row['agents'] as Map).values.any(
+              (state) =>
+                  '$state'.startsWith('linked') || '$state'.startsWith('via '),
+            ),
+          )
+          .firstOrNull ??
+      named.firstOrNull;
+}
+
 /// `unknown agent X; these read skills: ...` for a mistyped --agent.
 void checkAgent(List<AgentDef> table, String agent) {
   if (table.any((known) => known.id == agent)) return;
@@ -694,7 +768,7 @@ Future<Map<String, Object?>> switchSkill({
   final table = settings.agentTable();
   if (agent != null) checkAgent(table, agent);
   final rows = (report['skills'] as List).cast<Map<String, Object?>>();
-  final row = rows.where((row) => row['name'] == name).firstOrNull;
+  final row = _rowFor(rows, name);
   if (row == null) {
     throw SkillsError(
       'no skill "$name" in the registered collections (${settings.collections.join(', ')}); fluttairbar-cli skills lists them',
@@ -913,7 +987,13 @@ String textReport(Map<String, Object?> report) {
     );
     for (final skill
         in (collection['skills'] as List).cast<Map<String, Object?>>()) {
-      final row = rows.where((row) => row['name'] == skill['name']).firstOrNull;
+      final row = rows
+          .where(
+            (row) =>
+                row['name'] == skill['name'] &&
+                row['collection'] == skill['collection'],
+          )
+          .firstOrNull;
       final states = row == null
           ? ''
           : (row['agents'] as Map<String, Object?>).entries
