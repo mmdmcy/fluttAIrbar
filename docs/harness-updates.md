@@ -23,8 +23,14 @@ dart run tool/update_harnesses.dart --update
 ```
 
 The terminal updater checks npm and fx releases against their public release
-timestamp and skips them until they are at least 14 days old. If release
-metadata cannot be verified, the update is skipped. In the GUI, an individual
+timestamp and installs the newest stable release that is at least 14 days old
+(for npm, from the registry's `time` map; prereleases and versions newer than
+npm's `latest` tag are never chosen; for a GitHub release only the latest one is
+looked at). The scan shows it as `eligibleVersion` beside `latestVersion`, and
+the update is verified against it. If release metadata cannot be verified, the
+update is skipped. The scan also notes a copy of the same CLI in npm's
+configured global prefix that is not the copy PATH runs (`otherCopies`), where a
+self-updater such as Codex's may write without reaching the binary that runs. In the GUI, an individual
 `Update now` or confirmed `Update all` explicitly allows an early release, but
 only for the fixed allowlist and only when metadata is verified. Grok Build uses
 its own official non-npm channel and is labeled separately in the panel.

@@ -107,11 +107,44 @@ class HarnessRelease {
     required this.latestVersion,
     required this.source,
     this.publishedAt,
+    this.eligibleVersion,
+    this.eligiblePublishedAt,
   });
 
   final String latestVersion;
   final HarnessUpdateSource source;
   final DateTime? publishedAt;
+
+  /// The newest stable release (no prerelease tag, not newer than
+  /// [latestVersion]) that was published at least the minimum release age
+  /// ago. A project that publishes several times a week rarely has a
+  /// [latestVersion] that old, so this is what an age-gated update installs.
+  /// Null when no release is old enough or the source gives no dates.
+  final String? eligibleVersion;
+  final DateTime? eligiblePublishedAt;
+
+  /// Picks [eligibleVersion] from a registry's version → publish time map,
+  /// such as npm's `time` field. Keys that are not versions (npm's `created`
+  /// and `modified`) and prereleases are ignored.
+  static ({String version, DateTime publishedAt})? newestEligible(
+    Map<String, DateTime> times, {
+    required String latestVersion,
+    required DateTime now,
+    Duration minimumAge = const Duration(days: 14),
+  }) {
+    final cutoff = now.toUtc().subtract(minimumAge);
+    ({String version, DateTime publishedAt})? best;
+    for (final entry in times.entries) {
+      final version = entry.key;
+      if (!RegExp(r'^v?[0-9]+\.[0-9]+\.[0-9]+$').hasMatch(version)) continue;
+      if (compareVersions(version, latestVersion) > 0) continue;
+      if (entry.value.toUtc().isAfter(cutoff)) continue;
+      if (best == null || compareVersions(version, best.version) > 0) {
+        best = (version: version, publishedAt: entry.value);
+      }
+    }
+    return best;
+  }
 
   bool isNewerThan(String currentVersion) =>
       compareVersions(latestVersion, currentVersion) > 0;
@@ -149,6 +182,8 @@ class HarnessStatus {
     this.release,
     this.checkError,
     this.installSource,
+    this.additionalExecutableVersions = const {},
+    this.otherCopies = const [],
   });
 
   final HarnessDefinition definition;
@@ -165,6 +200,14 @@ class HarnessStatus {
   /// while an npm install of the same CLI is updated through npm.
   final HarnessUpdateSource? installSource;
 
+  /// The version each of [additionalExecutablePaths] reported at discovery.
+  final Map<String, String> additionalExecutableVersions;
+
+  /// Another installation of the same CLI in npm's configured global prefix
+  /// that is not the one PATH runs: a self-updater that installs through npm
+  /// writes there while the binary that runs lives elsewhere. Reported only.
+  final List<HarnessCopy> otherCopies;
+
   HarnessUpdateSource get updateSource =>
       installSource ?? definition.updateSource;
 
@@ -179,6 +222,27 @@ class HarnessStatus {
       currentVersion != null &&
       release != null &&
       release!.isNewerThan(currentVersion!);
+
+  /// True when a release that has passed the release-age gate is newer than
+  /// the installed version.
+  bool get eligibleUpdateAvailable {
+    final eligible = release?.eligibleVersion;
+    return installed &&
+        currentVersion != null &&
+        eligible != null &&
+        compareVersions(eligible, currentVersion!) > 0;
+  }
+
+  /// The version an update installs: for an age-gated source the newest
+  /// eligible release, else the latest release only when [allowEarlyRelease]
+  /// (the GUI offers an early update only when no eligible one exists);
+  /// otherwise the latest release. Null when nothing is to be installed.
+  String? updateTargetVersion({bool allowEarlyRelease = false}) {
+    if (!updateAvailable) return null;
+    if (!requiresReleaseAge) return release!.latestVersion;
+    if (eligibleUpdateAvailable) return release!.eligibleVersion;
+    return allowEarlyRelease ? release!.latestVersion : null;
+  }
 
   bool get updateCandidate =>
       definition.supportsUpdate &&
@@ -202,10 +266,20 @@ class HarnessStatus {
       definition.npmPackage != null &&
       definition.daemonVersionArgs != null;
 
+  /// True when the update on offer respects the release-age gate: a release
+  /// newer than the installed one is old enough, or the latest release is.
   bool ageGateSatisfied({DateTime? now}) {
     if (!requiresReleaseAge) return true;
+    if (eligibleUpdateAvailable) return true;
     return release?.ageGateSatisfied(now: now) ?? false;
   }
+}
+
+class HarnessCopy {
+  const HarnessCopy({required this.path, this.version});
+
+  final String path;
+  final String? version;
 }
 
 enum HarnessUpdateOutcome { updated, skipped, upToDate, failed }

@@ -287,10 +287,14 @@ void main() {
       'daemonVersion',
       'daemonAhead',
       'publishedAt',
+      'eligibleVersion',
+      'eligiblePublishedAt',
+      'updateTarget',
       'updateAvailable',
       'ageGateSatisfied',
       'updateSource',
       'checkError',
+      'otherCopies',
       'configs',
     ]);
     expect(json['installed'], isFalse);

@@ -514,6 +514,7 @@ void main() {
             latestVersion: '2.0.0',
             publishedAt: DateTime.utc(2026, 7, 1),
             source: HarnessUpdateSource.npm,
+            eligibleVersion: '2.0.0',
           ),
         );
         final result = await manager.update(status);
@@ -1245,6 +1246,133 @@ void main() {
       isNotEmpty,
     );
     manager.dispose();
+  });
+
+  group('age gate picks the newest eligible release', () {
+    const definition = HarnessDefinition(
+      id: 'test',
+      displayName: 'Test',
+      executable: 'test',
+      versionArgs: ['--version'],
+      updateArgs: ['update'],
+      updateSource: HarnessUpdateSource.npm,
+      npmPackage: 'test-package',
+      updateWithNpmGlobal: true,
+      configs: [],
+    );
+
+    Future<(HarnessManager, _FakeCommandRunner, HarnessStatus)> discover(
+      String timeJson, {
+      String latest = '1.5.0',
+      String installed = '1.0.0',
+      String updatedVersion = '1.3.0',
+    }) async {
+      final runner = _FakeCommandRunner(updatedVersion: updatedVersion);
+      final manager = HarnessManager(
+        runner: runner,
+        definitions: const [definition],
+        now: () => DateTime.utc(2026, 12, 12),
+      );
+      runner.responses['which test'] = const CommandResult(
+        exitCode: 0,
+        stdout: '/tmp/test\n',
+        stderr: '',
+      );
+      runner.responses['/tmp/test --version'] = CommandResult(
+        exitCode: 0,
+        stdout: '$installed\n',
+        stderr: '',
+      );
+      runner.responses['npm view test-package version time --json'] =
+          CommandResult(
+            exitCode: 0,
+            stdout: '{"version":"$latest","time":$timeJson}',
+            stderr: '',
+          );
+      final status = (await manager.discover()).single;
+      return (manager, runner, status);
+    }
+
+    const times = '''{
+      "created":"2026-01-01T00:00:00.000Z",
+      "modified":"2026-12-11T00:00:00.000Z",
+      "1.0.0":"2026-10-01T00:00:00.000Z",
+      "1.2.0":"2026-11-10T00:00:00.000Z",
+      "1.3.0":"2026-11-24T00:00:00.000Z",
+      "1.4.0-alpha.1":"2026-11-25T00:00:00.000Z",
+      "1.4.0":"2026-12-02T00:00:00.000Z",
+      "1.5.0":"2026-12-11T00:00:00.000Z"
+    }''';
+
+    test('newest release at least 14 days old when latest is young', () async {
+      final (manager, runner, status) = await discover(times);
+      addTearDown(manager.dispose);
+
+      expect(status.release!.latestVersion, '1.5.0');
+      expect(status.release!.eligibleVersion, '1.3.0');
+      expect(status.release!.eligiblePublishedAt, DateTime.utc(2026, 11, 24));
+      expect(status.updateTargetVersion(), '1.3.0');
+      expect(status.ageGateSatisfied(), isTrue);
+
+      final result = await manager.update(status);
+      expect(result.outcome, HarnessUpdateOutcome.updated);
+      expect(runner.calls, contains('npm install --global test-package@1.3.0'));
+      expect(
+        runner.calls.where((call) => call.contains('test-package@1.5.0')),
+        isEmpty,
+      );
+    });
+
+    test('a prerelease is never the eligible release', () async {
+      final (manager, _, status) = await discover('''{
+        "1.0.0":"2026-10-01T00:00:00.000Z",
+        "1.1.0-alpha.1":"2026-11-01T00:00:00.000Z",
+        "1.1.0":"2026-12-11T00:00:00.000Z"
+      }''', latest: '1.1.0');
+      addTearDown(manager.dispose);
+
+      expect(status.release!.eligibleVersion, '1.0.0');
+      expect(status.updateTargetVersion(), isNull);
+    });
+
+    test('nothing eligible newer than installed is no update', () async {
+      final (manager, runner, status) = await discover(
+        times,
+        installed: '1.3.0',
+      );
+      addTearDown(manager.dispose);
+
+      expect(status.eligibleUpdateAvailable, isFalse);
+      expect(status.ageGateSatisfied(), isFalse);
+      final result = await manager.update(status);
+      expect(result.outcome, HarnessUpdateOutcome.skipped);
+      expect(result.message, contains('14-day age gate'));
+      expect(runner.calls.where((call) => call.contains(' install ')), isEmpty);
+    });
+
+    test('the update is verified against the eligible version', () async {
+      final (manager, _, status) = await discover(
+        times,
+        updatedVersion: '1.2.0',
+      );
+      addTearDown(manager.dispose);
+
+      final result = await manager.update(status);
+      expect(result.outcome, HarnessUpdateOutcome.failed);
+      expect(result.message, contains('expected 1.3.0'));
+    });
+
+    test('a release newer than npm latest is never eligible', () {
+      final eligible = HarnessRelease.newestEligible(
+        {
+          '1.0.0': DateTime.utc(2026, 10, 1),
+          '2.0.0': DateTime.utc(2026, 10, 2),
+        },
+        latestVersion: '1.0.0',
+        now: DateTime.utc(2026, 12, 12),
+      );
+      expect(eligible?.version, '1.0.0');
+    });
   });
 }
 

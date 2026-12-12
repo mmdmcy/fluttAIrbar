@@ -123,11 +123,25 @@ void _printStatuses(StringSink out, List<HarnessStatus> statuses) {
     final version = status.currentVersion ?? 'not installed';
     final latest = status.release?.latestVersion;
     final release = latest == null ? '' : ' · latest $latest';
+    final eligible = status.release?.eligibleVersion;
+    final eligibleText =
+        status.requiresReleaseAge && eligible != null && eligible != latest
+        ? ' · eligible $eligible (14 days old)'
+        : '';
     final daemon = status.daemonAhead
         ? ' · daemon ${status.daemonVersion} ahead'
         : '';
     final error = status.checkError == null ? '' : ' · ${status.checkError}';
-    out.writeln('${status.definition.id}: $version$release$daemon$error');
+    out.writeln(
+      '${status.definition.id}: $version$release$eligibleText$daemon$error',
+    );
+    for (final copy in status.otherCopies) {
+      out.writeln(
+        '  note: npm\'s global prefix holds another copy, not the one '
+        'that runs: ${copy.path} '
+        '(${copy.version ?? 'version unknown'})',
+      );
+    }
   }
 }
 
@@ -142,10 +156,18 @@ Map<String, Object?> harnessStatusJson(HarnessStatus status) {
     'daemonVersion': status.daemonVersion,
     'daemonAhead': status.daemonAhead,
     'publishedAt': status.release?.publishedAt?.toUtc().toIso8601String(),
+    'eligibleVersion': status.release?.eligibleVersion,
+    'eligiblePublishedAt': status.release?.eligiblePublishedAt
+        ?.toUtc()
+        .toIso8601String(),
+    'updateTarget': status.updateTargetVersion(),
     'updateAvailable': status.updateAvailable,
     'ageGateSatisfied': status.ageGateSatisfied(),
     'updateSource': status.updateSource.name,
     'checkError': status.checkError,
+    'otherCopies': status.otherCopies
+        .map((copy) => {'path': copy.path, 'version': copy.version})
+        .toList(),
     'configs': status.configs
         .map(
           (config) => {

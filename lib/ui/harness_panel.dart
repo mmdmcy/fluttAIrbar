@@ -515,6 +515,13 @@ class _HarnessCard extends StatelessWidget {
         ? ' · official channel'
         : '';
     if (status.updateAvailable && release != null) {
+      final eligible = release.eligibleVersion;
+      if (status.requiresReleaseAge &&
+          status.eligibleUpdateAvailable &&
+          eligible != release.latestVersion) {
+        return '$current → $eligible available · latest '
+            '${release.latestVersion} is under 14 days old';
+      }
       if (status.requiresReleaseAge && !status.ageGateSatisfied()) {
         return '$current → ${release.latestVersion} available · early release '
             '(${release.ageLabel})';

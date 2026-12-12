@@ -263,40 +263,49 @@ class HarnessManager {
       );
     }
 
-    if (status.requiresReleaseAge) {
+    if (status.requiresReleaseAge && status.release!.publishedAt == null) {
+      return HarnessUpdateResult(
+        status: status,
+        outcome: HarnessUpdateOutcome.skipped,
+        message: 'Skipped: release age could not be verified',
+      );
+    }
+    // An age-gated update installs the newest release that has passed the
+    // gate, not the latest one, which is rarely 14 days old for a project
+    // that publishes several times a week.
+    final targetVersion = status.updateTargetVersion(
+      allowEarlyRelease: allowEarlyRelease,
+    );
+    if (targetVersion == null) {
       final release = status.release!;
-      if (release.publishedAt == null) {
-        return HarnessUpdateResult(
-          status: status,
-          outcome: HarnessUpdateOutcome.skipped,
-          message: 'Skipped: release age could not be verified',
-        );
-      }
-      if (!release.ageGateSatisfied(
-            now: _now(),
-            minimumAge: minimumReleaseAge,
-          ) &&
-          !allowEarlyRelease) {
-        return HarnessUpdateResult(
-          status: status,
-          outcome: HarnessUpdateOutcome.skipped,
-          message:
-              'Skipped: latest release is younger than the 14-day age gate',
-        );
-      }
+      return HarnessUpdateResult(
+        status: status,
+        outcome: HarnessUpdateOutcome.skipped,
+        message:
+            'Skipped: no release newer than ${status.currentVersion} has '
+            'passed the 14-day age gate (latest ${release.latestVersion}, '
+            '${release.ageLabel})',
+      );
     }
 
     final executable = status.executablePath!;
     // A terminal and a desktop app can resolve different npm installations.
-    // Update every outdated copy discovered on PATH, with its own prefix.
-    final executables = [executable, ...status.additionalExecutablePaths];
+    // Update every outdated copy discovered on PATH, with its own prefix; a
+    // copy already at or past the target is left alone, never downgraded.
+    final executables = [
+      executable,
+      ...status.additionalExecutablePaths.where((path) {
+        final version = status.additionalExecutableVersions[path];
+        return version == null || compareVersions(version, targetVersion) < 0;
+      }),
+    ];
     CommandResult result = const CommandResult(
       exitCode: 0,
       stdout: '',
       stderr: '',
     );
     for (final path in executables) {
-      result = await _runUpdate(status, path);
+      result = await _runUpdate(status, path, targetVersion);
       if (!result.succeeded) break;
       final verification = await _runner.run(
         path,
@@ -305,13 +314,12 @@ class HarnessManager {
       final version = verification.succeeded
           ? _versionFrom(verification.stdout)
           : null;
-      if (version == null ||
-          compareVersions(version, status.release!.latestVersion) < 0) {
+      if (version == null || compareVersions(version, targetVersion) < 0) {
         return HarnessUpdateResult(
           status: status,
           outcome: HarnessUpdateOutcome.failed,
           message:
-              'Update command finished, but $path still reports ${version ?? "an unknown version"} (expected ${status.release!.latestVersion})',
+              'Update command finished, but $path still reports ${version ?? "an unknown version"} (expected $targetVersion)',
           exitCode: result.exitCode,
         );
       }
@@ -329,7 +337,7 @@ class HarnessManager {
       final verifiedVersion = verification.succeeded
           ? _versionFrom(verification.stdout)
           : null;
-      final expectedVersion = status.release!.latestVersion;
+      final expectedVersion = targetVersion;
       if (verifiedVersion == null ||
           compareVersions(verifiedVersion, expectedVersion) < 0) {
         final detail = !verification.succeeded
@@ -531,14 +539,16 @@ class HarnessManager {
     );
   }
 
-  Future<CommandResult> _runUpdate(HarnessStatus status, String executable) {
+  Future<CommandResult> _runUpdate(
+    HarnessStatus status,
+    String executable,
+    String targetVersion,
+  ) {
     final definition = status.definition;
     final packageName = definition.npmPackage;
-    final targetVersion = status.release?.latestVersion;
     if (definition.updateWithNpmGlobal &&
         status.updateSource == HarnessUpdateSource.npm &&
-        packageName != null &&
-        targetVersion != null) {
+        packageName != null) {
       return _runNpmGlobalInstall(
         definition: definition,
         executable: executable,
@@ -547,8 +557,7 @@ class HarnessManager {
     }
     if (definition.updatePackageInPlace &&
         status.updateSource == HarnessUpdateSource.npm &&
-        packageName != null &&
-        targetVersion != null) {
+        packageName != null) {
       final prefix = _npmPrefixFor(executable);
       if (prefix != null) {
         final arguments = <String>[
@@ -691,6 +700,8 @@ class HarnessManager {
       definition.versionArgs,
     );
     var currentVersion = _versionFrom(versionResult.stdout);
+    final originalExecutablePath = executablePath;
+    final originalVersion = currentVersion;
     var releaseLookup = const _ReleaseLookup();
     String? checkError;
 
@@ -751,6 +762,7 @@ class HarnessManager {
     }
 
     final additionalExecutablePaths = <String>[];
+    final additionalExecutableVersions = <String, String>{};
     if (definition.updateWithNpmGlobal &&
         updateSource == HarnessUpdateSource.npm &&
         releaseLookup.release != null &&
@@ -781,6 +793,7 @@ class HarnessManager {
             continue;
           }
           outdated.add(path);
+          additionalExecutableVersions[path] = version;
           if (compareVersions(version, currentVersion!) < 0) {
             currentVersion = version;
             executablePath = path;
@@ -790,7 +803,15 @@ class HarnessManager {
       additionalExecutablePaths.addAll(
         outdated.where((path) => path != executablePath),
       );
+      // The first copy found may have been replaced by an older one above.
+      if (executablePath != originalExecutablePath &&
+          outdated.contains(originalExecutablePath)) {
+        additionalExecutableVersions[originalExecutablePath] = originalVersion!;
+      }
     }
+    final otherCopies = updateSource == HarnessUpdateSource.npm
+        ? await _otherNpmPrefixCopies(definition, originalExecutablePath)
+        : const <HarnessCopy>[];
     checkError ??= releaseLookup.error;
     return HarnessStatus(
       definition: definition,
@@ -802,7 +823,41 @@ class HarnessManager {
       release: releaseLookup.release,
       checkError: checkError,
       installSource: installSource,
+      additionalExecutableVersions: additionalExecutableVersions,
+      otherCopies: otherCopies,
     );
+  }
+
+  /// Finds a copy of [definition]'s CLI in npm's configured global prefix
+  /// that is not [runningExecutable], the one PATH runs. A self-updater that
+  /// installs through npm (Codex's in-app updater) writes there, so its
+  /// updates never reach a binary that runs from another prefix.
+  Future<List<HarnessCopy>> _otherNpmPrefixCopies(
+    HarnessDefinition definition,
+    String runningExecutable,
+  ) async {
+    if (definition.packageCandidates.isEmpty) return const [];
+    final prefixResult = await _runner.run('npm', ['config', 'get', 'prefix']);
+    final prefix = prefixResult.succeeded
+        ? _firstLine(prefixResult.stdout)
+        : null;
+    if (prefix == null || !p.isAbsolute(prefix)) return const [];
+    final candidate = Platform.isWindows
+        ? p.join(prefix, '${definition.executable}.cmd')
+        : p.join(prefix, 'bin', definition.executable);
+    if (!File(candidate).existsSync() ||
+        _resolvedPath(candidate) == _resolvedPath(runningExecutable)) {
+      return const [];
+    }
+    final versionResult = await _runner.run(candidate, definition.versionArgs);
+    return [
+      HarnessCopy(
+        path: candidate,
+        version: versionResult.succeeded
+            ? _versionFrom(versionResult.stdout)
+            : null,
+      ),
+    ];
   }
 
   Future<String?> _findExecutable(String executable) async {
@@ -866,11 +921,26 @@ class HarnessManager {
         );
         continue;
       }
+      final versionTimes = <String, DateTime>{};
+      if (times is Map) {
+        for (final entry in times.entries) {
+          final published = DateTime.tryParse(entry.value?.toString() ?? '');
+          if (published != null) versionTimes[entry.key.toString()] = published;
+        }
+      }
+      final eligible = HarnessRelease.newestEligible(
+        versionTimes,
+        latestVersion: version,
+        now: _now(),
+        minimumAge: minimumReleaseAge,
+      );
       return _ReleaseLookup(
         release: HarnessRelease(
           latestVersion: version,
           publishedAt: timestamp,
           source: HarnessUpdateSource.npm,
+          eligibleVersion: eligible?.version,
+          eligiblePublishedAt: eligible?.publishedAt,
         ),
       );
     }
@@ -914,13 +984,26 @@ class HarnessManager {
           error: 'GitHub returned no latest release version',
         );
       }
+      final publishedAt = DateTime.tryParse(
+        payload['published_at']?.toString() ?? '',
+      );
+      // Only the latest release is fetched: it is the eligible one once it
+      // has passed the gate; older releases are not looked up.
+      final eligible =
+          publishedAt != null &&
+              payload['prerelease'] != true &&
+              !publishedAt.toUtc().isAfter(
+                _now().toUtc().subtract(minimumReleaseAge),
+              )
+          ? version
+          : null;
       return _ReleaseLookup(
         release: HarnessRelease(
           latestVersion: version,
-          publishedAt: DateTime.tryParse(
-            payload['published_at']?.toString() ?? '',
-          ),
+          publishedAt: publishedAt,
           source: HarnessUpdateSource.githubRelease,
+          eligibleVersion: eligible,
+          eligiblePublishedAt: eligible == null ? null : publishedAt,
         ),
       );
     } on Object catch (_) {
