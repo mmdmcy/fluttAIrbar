@@ -450,6 +450,9 @@ Future<int> runHooksCommand(
   final probe = probeHooks(here, settings, table);
   final words = opts.words;
   final command = words.isEmpty ? 'status' : words.first;
+  if (command == 'status' || command == 'install') {
+    await readHookTrust(here, probe);
+  }
   final rest = words.skip(1).toList();
   void expectWords(int count, String usage) {
     if (rest.length != count) throw CliFailure(64, 'usage: $usage');
@@ -485,7 +488,19 @@ Future<int> runHooksCommand(
         }
         rethrow;
       }
-      final done = runHooksPlan(here, probe, plan);
+      final done = await trustAfterPlan(
+        here,
+        probe,
+        plan,
+        runHooksPlan(here, probe, plan),
+      );
+      final untrusted = (done['trust_errors'] as List?) ?? const [];
+      if (untrusted.isNotEmpty) {
+        // Written, but an agent that runs only trusted hooks will skip them.
+        throw HooksError(
+          '${textHooksDone(done).replaceAll('\n', '; ')}; the agent skips a hook it does not trust: run the install again once it can be asked',
+        );
+      }
       _emit(opts, out, done, textHooksDone(done));
     case 'add':
       expectWords(1, 'fluttairbar-cli hooks add ~/PATH');

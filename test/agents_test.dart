@@ -661,8 +661,8 @@ timeout = 10
 description = "Sends a promise back once"
 
 [[hook]]
-name = "codex-note"
-agent = "codex"
+name = "pi-note"
+agent = "pi"
 event = "Stop"
 command = "sh {dir}/note.sh"
 ''';
@@ -699,6 +699,7 @@ command = "sh {dir}/note.sh"
         );
       Process.runSync('chmod', ['600', settingsJson.path]);
       Directory('${root.path}/.codex').createSync();
+      Directory('${root.path}/.pi/agent').createSync(recursive: true);
       SettingsStore(
         local,
         name: 'hooks.toml',
@@ -742,7 +743,7 @@ command = "sh {dir}/note.sh"
 
     test('hooks.toml reads its hooks and refuses what it cannot', () {
       final hooks = parseHooks(declared, '~/hooks');
-      expect(hooks.map((h) => h.name), ['promise-check', 'codex-note']);
+      expect(hooks.map((h) => h.name), ['promise-check', 'pi-note']);
       expect(hooks.first.command, check);
       expect(hooks.first.timeout, 10);
       expect(hooks.last.timeout, isNull);
@@ -785,11 +786,12 @@ command = "sh {dir}/note.sh"
       expect(code, 0);
       expect(shown['schema_version'], hooksSchema);
       expect(hookRow(shown, 'promise-check')['state'], 'missing');
-      expect(hookRow(shown, 'codex-note')['state'], 'no hooks');
+      expect(hookRow(shown, 'pi-note')['state'], 'no hooks');
       final agents = (shown['agents'] as List).cast<Map>();
       expect(agents.map((a) => '${a['agent']} ${a['state']}'), [
         'claude ok',
-        'codex none',
+        'codex ok',
+        'pi none',
       ]);
       expect((shown['others'] as List).single, {
         'agent': 'claude',
@@ -799,7 +801,7 @@ command = "sh {dir}/note.sh"
         'command': 'sh ~/draft/prompt-trigger.sh',
       });
       expect(shown['detail'], contains('0 of 2 installed'));
-      expect(shown['detail'], contains('no hooks: Codex'));
+      expect(shown['detail'], contains('no hooks: Pi'));
     });
 
     test(
@@ -811,7 +813,7 @@ command = "sh {dir}/note.sh"
         expect((plan['steps'] as List).cast<Map>().map((s) => s['hook']), [
           'promise-check',
         ]);
-        expect(plan['refused'], [contains('Codex has no hooks')]);
+        expect(plan['refused'], [contains('Pi has no hooks')]);
         expect(settingsJson.readAsStringSync(), before);
 
         final (asked, error) = await cli(['install', '--all']);
@@ -934,6 +936,151 @@ command = "sh {dir}/note.sh"
             ],
           },
         ]);
+      },
+    );
+
+    test(
+      'a hook for an agent that runs only trusted hooks is installed and trusted through its app server',
+      () async {
+        // A stand-in for `codex app-server`: hooks/list from CODEX_HOME's
+        // hooks.json, the trust kept as JSON in its config.toml.
+        final fake = File('${root.path}/bin/fake-app-server.py')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(r"""
+import hashlib, json, os, re, sys
+home = os.environ["CODEX_HOME"]
+hooks_file, config = os.path.join(home, "hooks.json"), os.path.join(home, "config.toml")
+def state():
+    try: return json.load(open(config))
+    except Exception: return {}
+def listed():
+    out = []
+    groups = json.load(open(hooks_file)).get("hooks", {}) if os.path.exists(hooks_file) else {}
+    for event, gs in groups.items():
+        snake = re.sub(r"(?<!^)([A-Z])", r"_\1", event).lower()
+        for gi, g in enumerate(gs):
+            for hi, h in enumerate(g["hooks"]):
+                key = "%s:%s:%d:%d" % (hooks_file, snake, gi, hi)
+                digest = "sha256:" + hashlib.sha256(json.dumps([event, g.get("matcher"), h], sort_keys=True).encode()).hexdigest()
+                trusted = state().get(key, {}).get("trusted_hash") == digest
+                out.append({"key": key, "command": h["command"], "sourcePath": hooks_file, "currentHash": digest, "trustStatus": "trusted" if trusted else "untrusted"})
+    return out
+for line in sys.stdin:
+    msg = json.loads(line)
+    open(os.path.join(home, "calls.log"), "a").write(msg["method"] + "\n")
+    if "id" not in msg: continue
+    if msg["method"] == "initialize": result = {"codexHome": home}
+    elif msg["method"] == "hooks/list": result = {"data": [{"cwd": "/", "hooks": listed()}]}
+    elif msg["method"] == "config/batchWrite":
+        s = state()
+        for edit in msg["params"]["edits"]:
+            assert edit["keyPath"] == "hooks.state" and edit["mergeStrategy"] == "upsert"
+            s.update(edit["value"])
+        json.dump(s, open(config, "w"))
+        result = {"status": "ok"}
+    print(json.dumps({"method": "note", "params": {}}))
+    print(json.dumps({"id": msg["id"], "result": result}), flush=True)
+""");
+        void server(List<String> command) => SettingsStore(local).write(
+          SkillSettings(
+            agents: [
+              AgentDef(
+                id: 'codex',
+                name: 'Codex',
+                dir: '~/.codex/skills',
+                hooks: '~/.codex/hooks.json',
+                hookTrust: command,
+              ),
+            ],
+          ).toToml(),
+        );
+        server(['python3', fake.path]);
+        File('${root.path}/hooks/hooks.toml').writeAsStringSync(
+          '[[hook]]\nname = "codex-guard"\nagent = "codex"\nevent = "PreToolUse"\nmatcher = "^Bash\$"\ncommand = "python3 -I {dir}/guard.py"\ntimeout = 5\n',
+        );
+        final codex = '${root.path}/.codex';
+        final config = File('$codex/config.toml')
+          ..writeAsStringSync('{"other": {}}');
+        final hooksJson = File('$codex/hooks.json');
+        final calls = File('$codex/calls.log');
+        final date = civilDate();
+
+        var (_, shown) = await cli([]);
+        expect(hookRow(shown, 'codex-guard')['state'], 'missing');
+        expect(calls.existsSync(), isFalse, reason: 'nothing installed to ask');
+
+        final (code, done) = await cli(['install', '--all', '-y']);
+        expect(code, 0);
+        expect(done['added'], 1);
+        expect(done['trusted'], 1);
+        expect((jsonDecode(hooksJson.readAsStringSync()) as Map)['hooks'], {
+          'PreToolUse': [
+            {
+              'matcher': r'^Bash$',
+              'hooks': [
+                {
+                  'type': 'command',
+                  'command': 'python3 -I ~/hooks/guard.py',
+                  'timeout': 5,
+                },
+              ],
+            },
+          ],
+        });
+        expect(
+          File('$codex/config.toml.bak-$date').readAsStringSync(),
+          '{"other": {}}',
+          reason: 'the config as it was is kept before the trust is written',
+        );
+        expect((jsonDecode(config.readAsStringSync()) as Map).keys, [
+          'other',
+          '$codex/hooks.json:pre_tool_use:0:0',
+        ]);
+        (_, shown) = await cli([]);
+        expect(hookRow(shown, 'codex-guard')['state'], 'installed');
+        final asked = calls.readAsLinesSync();
+        expect(asked.where((m) => m == 'config/batchWrite'), hasLength(1));
+        (_, shown) = await cli(['install', '--all', '-y']);
+        expect(shown['steps'], isEmpty, reason: 'installed and trusted');
+        expect(
+          calls.readAsLinesSync().where((m) => m == 'config/batchWrite'),
+          hasLength(1),
+          reason: 'status and a plan with nothing to do write no trust',
+        );
+
+        // A trust lost (the definition changed, or it was never given) is
+        // given again, without touching hooks.json.
+        config.writeAsStringSync('{}');
+        final written = hooksJson.readAsStringSync();
+        (_, shown) = await cli([]);
+        expect(hookRow(shown, 'codex-guard')['state'], 'untrusted');
+        final (_, plan) = await cli(['install', '--all', '-n']);
+        expect((plan['steps'] as List).cast<Map>().single['action'], 'trust');
+        final (again, trusted) = await cli(['install', '--all', '-y']);
+        expect(again, 0);
+        expect(trusted['added'], 0);
+        expect(trusted['trusted'], 1);
+        expect(hooksJson.readAsStringSync(), written);
+        expect(File('$codex/config.toml.bak-$date-2').readAsStringSync(), '{}');
+
+        // An agent that cannot be asked: its hook is shown as installed with
+        // the reason, and an install that cannot trust it fails.
+        server(['${root.path}/bin/no-such-codex', 'app-server']);
+        (_, shown) = await cli([]);
+        expect(hookRow(shown, 'codex-guard')['state'], 'installed');
+        expect(
+          (shown['agents'] as List).cast<Map>().firstWhere(
+            (a) => a['agent'] == 'codex',
+          )['trust_error'],
+          contains('trust not read'),
+        );
+        hooksJson.writeAsStringSync('{"hooks": {}}\n');
+        final (failed, error) = await cli(['install', '--all', '-y']);
+        expect(failed, 1);
+        expect(
+          (error['error'] as Map)['message'],
+          allOf(contains('1 added'), contains('not trusted: codex')),
+        );
       },
     );
 

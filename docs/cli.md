@@ -163,11 +163,19 @@ description = "What it does"
 (`collections = ["~/Documents/github/team/agents/hooks"]`); `hooks add
 ~/PATH` registers one. An agent has hooks when its entry in the agent table
 names a hook settings file, a JSON file with a `hooks` object in Claude
-Code's shape: built in only for Claude Code (`~/.claude/settings.json`); an
-`[[agent]]` in skills.toml can set `hooks = "~/PATH"` for another agent that
-reads the same shape. `hooks` reports (`fluttairbar.hooks.v1`) each hook's
-state for its agent: `installed`, `missing`, `different` (its command with
-another event, matcher or timeout), `no hooks` (the agent has none),
+Code's shape: built in for Claude Code (`~/.claude/settings.json`) and Codex
+(`~/.codex/hooks.json`); an `[[agent]]` in skills.toml can set
+`hooks = "~/PATH"` for another agent that reads the same shape. Codex runs a
+hook from that file only once its exact definition is trusted (its `/hooks`
+review); its entry's `hook_trust = ["codex", "app-server"]` names the app
+server `hooks` asks for each hook's trust (`hooks/list`), and `install` has
+it record the trust of the hooks it adds or finds untrusted
+(`config/batchWrite`, `[hooks.state."KEY"] trusted_hash` in Codex's
+config.toml, kept as `config.toml.bak-DATE` first). `hooks` reports
+(`fluttairbar.hooks.v1`) each hook's state for its agent: `installed`,
+`untrusted` (installed, not trusted by an agent with `hook_trust`), `missing`,
+`different` (its command with another event, matcher or timeout), `no hooks`
+(the agent has none),
 `not here`, `unknown agent` or `unreadable`; hooks in an agent's settings that
 no collection declares are listed as `others`. A hook is known by its
 command. `install` adds a missing hook once, as a matcher group of its own;

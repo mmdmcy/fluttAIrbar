@@ -22,6 +22,7 @@ class AgentDef {
     this.loaded = '',
     this.ask = const [],
     this.hooks = '',
+    this.hookTrust = const [],
   });
 
   /// Short name for `--agent` and the settings.
@@ -58,6 +59,12 @@ class AgentDef {
   /// hooks` says so and never guesses one).
   final String hooks;
 
+  /// The agent's app server, for an agent that runs a hook only once it is
+  /// trusted (hook_trust.dart): `fluttairbar-cli hooks` reads each hook's
+  /// trust from it, and `install` records the trust there. Empty: the agent
+  /// runs the hooks in its file as they are.
+  final List<String> hookTrust;
+
   factory AgentDef.fromToml(Map<String, Object?> table) {
     final id = tomlText(table['id'], 'agent id');
     return AgentDef(
@@ -70,6 +77,7 @@ class AgentDef {
       loaded: tomlText(table['loaded'], 'agent $id loaded'),
       ask: tomlStrings(table['ask'], 'agent $id ask'),
       hooks: tomlText(table['hooks'], 'agent $id hooks'),
+      hookTrust: tomlStrings(table['hook_trust'], 'agent $id hook_trust'),
     );
   }
 
@@ -84,6 +92,7 @@ class AgentDef {
     if (ask.isNotEmpty) tomlLine('ask', ask),
     if (loaded.isNotEmpty) tomlLine('loaded', loaded),
     if (hooks.isNotEmpty) tomlLine('hooks', hooks),
+    if (hookTrust.isNotEmpty) tomlLine('hook_trust', hookTrust),
   ];
 }
 
@@ -133,6 +142,10 @@ const builtinAgents = [
     // read the SKILL.md counts.
     loaded:
         r'(sed|cat|head|nl|less|bat|rg|Get-Content)[^"]{0,80}/skills/[A-Za-z0-9._-]+/SKILL\.md',
+    // Codex reads ~/.codex/hooks.json in Claude Code's shape, and runs a hook
+    // from it only once trusted (https://developers.openai.com/codex/hooks).
+    hooks: '~/.codex/hooks.json',
+    hookTrust: ['codex', 'app-server'],
   ),
   AgentDef(
     id: 'opencode',

@@ -19,6 +19,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'hook_trust.dart';
 import 'local.dart';
 import 'skill_settings.dart';
 import 'toml_lite.dart';
@@ -405,6 +406,14 @@ class AgentHooks {
   /// Why the file cannot be changed safely; empty when it can.
   String error = '';
 
+  /// For an agent that runs only trusted hooks (its `hookTrust`): each
+  /// command in its file and whether the agent trusts it; null when not
+  /// read.
+  Map<String, bool>? trust;
+
+  /// Why the trust could not be read; empty when it was, or was not needed.
+  String trustError = '';
+
   bool get hasHooks => agent.hooks.isNotEmpty;
 
   /// `none` (the agent has no hooks), `ok`, or `error`.
@@ -460,8 +469,9 @@ class HooksProbe {
   AgentHooks? agentOf(HookDef hook) =>
       agents.where((entry) => entry.agent.id == hook.agent).firstOrNull;
 
-  /// `installed`, `different`, `missing`, `no hooks` (the agent has none),
-  /// `not here` (the agent is not on this device), `unknown agent`, or
+  /// `installed`, `untrusted` (installed, but an agent that runs only
+  /// trusted hooks does not trust it), `different`, `missing`, `no hooks`
+  /// (the agent has none), `not here` (the agent is not on this device), `unknown agent`, or
   /// `unreadable` (its settings cannot be read).
   String stateOf(HookDef hook) {
     final entry = agentOf(hook);
@@ -469,7 +479,42 @@ class HooksProbe {
     if (!entry.hasHooks) return 'no hooks';
     if (!entry.present) return 'not here';
     if (entry.error.isNotEmpty) return 'unreadable';
-    return hookState(hook, foundHooks(entry.settings));
+    final state = hookState(hook, foundHooks(entry.settings));
+    final trust = entry.trust;
+    if (state == 'installed' && trust != null && trust[hook.command] != true) {
+      return 'untrusted';
+    }
+    return state;
+  }
+}
+
+/// Reads, from each agent that runs only trusted hooks, whether it trusts
+/// the collections' hooks in its file. Read-only; an agent that cannot be
+/// asked keeps `trust` null and says why in `trustError`.
+Future<void> readHookTrust(Local local, HooksProbe probe) async {
+  final commands = probe.hooks.map((hook) => hook.command).toSet();
+  for (final entry in probe.agents) {
+    if (!entry.present ||
+        !entry.hasHooks ||
+        entry.agent.hookTrust.isEmpty ||
+        entry.error.isNotEmpty ||
+        !foundHooks(entry.settings).any((h) => commands.contains(h.command))) {
+      continue;
+    }
+    try {
+      final listed = await listHookTrust(
+        entry.agent.hookTrust,
+        local,
+        local.expand(entry.agent.hooks),
+      );
+      final trust = <String, bool>{};
+      for (final hook in listed) {
+        trust[hook.command] = (trust[hook.command] ?? true) && hook.trusted;
+      }
+      entry.trust = trust;
+    } on HookTrustError catch (error) {
+      entry.trustError = 'trust not read (${error.message})';
+    }
   }
 }
 
@@ -536,6 +581,7 @@ Map<String, Object?> hooksReport(HooksProbe probe, {String settings = ''}) {
           'state': entry.state,
           if (entry.hasHooks) 'exists': entry.exists,
           if (entry.error.isNotEmpty) 'error': entry.error,
+          if (entry.trustError.isNotEmpty) 'trust_error': entry.trustError,
         },
     ],
     'hooks': rows,
@@ -549,7 +595,8 @@ class HookStep {
   HookStep(this.hook, this.action);
   final HookDef hook;
 
-  /// `add`, `replace` (take out its entries, then add) or `remove`.
+  /// `add`, `replace` (take out its entries, then add), `remove`, or
+  /// `trust` (installed; the agent is to trust it as it is).
   final String action;
 
   Map<String, Object?> toJson(String file) => {
@@ -588,7 +635,7 @@ class HookPlan {
 
   String get question {
     final touched = steps.map((step) => files[step.hook.agent]).toSet();
-    return '${remove ? 'Take ${steps.length} hook(s) out of' : 'Add ${steps.length} hook(s) to'} ${touched.join(', ')} on $device (a dated copy is kept next to it)?';
+    return '${remove ? 'Take ${steps.length} hook(s) out of' : 'Add or trust ${steps.length} hook(s) in'} ${touched.join(', ')} on $device (a dated copy is kept of each file that changes)?';
   }
 
   Map<String, Object?> toJson() => {
@@ -669,6 +716,8 @@ HookPlan hooksPlan({
       }
     } else if (state == 'installed') {
       inPlace.add(who);
+    } else if (state == 'untrusted') {
+      steps.add(HookStep(hook, 'trust'));
     } else if (state == 'missing') {
       steps.add(HookStep(hook, 'add'));
     } else if (replace) {
@@ -715,7 +764,9 @@ Map<String, Object?> runHooksPlan(
   final date = today ?? civilDate();
   final changed = <Map<String, Object?>>[];
   for (final agentId in plan.files.keys) {
-    final steps = plan.steps.where((s) => s.hook.agent == agentId).toList();
+    final steps = plan.steps
+        .where((s) => s.hook.agent == agentId && s.action != 'trust')
+        .toList();
     if (steps.isEmpty) continue;
     final entry = probe.agents.firstWhere((a) => a.agent.id == agentId);
     final shown = entry.agent.hooks;
@@ -772,6 +823,49 @@ Map<String, Object?> runHooksPlan(
     'removed': count('remove'),
     'files': changed,
   };
+}
+
+/// After [runHooksPlan]: each agent that runs only trusted hooks is asked to
+/// trust the hooks the plan added, replaced or found untrusted, as they are
+/// now in its file. Adds `trusted` (a count), `trust` (per agent: the hooks
+/// and the copy of its config kept) and `trust_errors` to [done].
+Future<Map<String, Object?>> trustAfterPlan(
+  Local local,
+  HooksProbe probe,
+  HookPlan plan,
+  Map<String, Object?> done, {
+  String? today,
+}) async {
+  final date = today ?? civilDate();
+  var trusted = 0;
+  final per = <Map<String, Object?>>[];
+  final errors = <String>[];
+  for (final entry in probe.agents) {
+    if (plan.remove || entry.agent.hookTrust.isEmpty) continue;
+    final commands = {
+      for (final step in plan.steps)
+        if (step.hook.agent == entry.agent.id) step.hook.command,
+    };
+    if (commands.isEmpty) continue;
+    try {
+      final result = await trustHooks(
+        entry.agent.hookTrust,
+        local,
+        local.expand(entry.agent.hooks),
+        commands,
+        backup: (path) => backupPath(path, date),
+      );
+      trusted += result.trusted.length;
+      per.add({
+        'agent': entry.agent.id,
+        'hooks': [for (final hook in result.trusted) hook.key],
+        'backup': result.backup == null ? null : local.tilde(result.backup!),
+      });
+    } on HookTrustError catch (error) {
+      errors.add('${entry.agent.id}: ${error.message}');
+    }
+  }
+  return {...done, 'trusted': trusted, 'trust': per, 'trust_errors': errors};
 }
 
 /// Why [text] is not what the steps should make of [before], or null.
@@ -908,7 +1002,7 @@ String textHooksReport(Map<String, Object?> report) {
   for (final agent in (report['agents'] as List).cast<Map<String, Object?>>()) {
     if (agent['state'] == 'none') continue;
     lines.add(
-      '  ${agent['agent']}: ${agent['hooks_file']}${agent['exists'] == true ? '' : ' (not there yet)'}${agent['error'] == null ? '' : ' - ${agent['error']}'}',
+      '  ${agent['agent']}: ${agent['hooks_file']}${agent['exists'] == true ? '' : ' (not there yet)'}${agent['error'] == null ? '' : ' - ${agent['error']}'}${agent['trust_error'] == null ? '' : ' - ${agent['trust_error']}'}',
     );
   }
   final others = (report['others'] as List).cast<Map<String, Object?>>();
@@ -945,8 +1039,13 @@ String textHooksPlan(HookPlan plan) {
 String textHooksDone(Map<String, Object?> done) {
   final files = (done['files'] as List).cast<Map<String, Object?>>();
   return [
-    '${done['device']}: ${done['added']} added, ${done['replaced']} replaced, ${done['removed']} taken out',
+    '${done['device']}: ${done['added']} added, ${done['replaced']} replaced, ${done['removed']} taken out${done.containsKey('trusted') ? ', ${done['trusted']} trusted' : ''}',
     for (final file in files)
       '  ${file['file']}${file['backup'] == null ? ' (new)' : ', copy before: ${file['backup']}'}',
+    for (final trust in (done['trust'] as List? ?? const []).cast<Map>())
+      if (trust['backup'] != null)
+        '  ${trust['agent']} trust: copy before: ${trust['backup']}',
+    for (final error in (done['trust_errors'] as List? ?? const []))
+      '  not trusted: $error',
   ].join('\n');
 }

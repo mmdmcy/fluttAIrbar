@@ -20,7 +20,7 @@ It never asks for a password or signs in. It reads the local CLI sessions only. 
 | Check                                     | Linux | macOS | Windows |
 |-------------------------------------------|-------|-------|---------|
 | `flutter analyze`                         | Y     | N     | N       |
-| `flutter test` (142 tests)                | Y     | N     | N       |
+| `flutter test` (148 tests)                | Y     | N     | N       |
 | `dart run tool/fluttairbar_cli.dart --help` | Y   | N     | N       |
 | `flutter build linux --release`           | N     | -     | -       |
 | The tray panel, run by hand               | N     | N     | N       |
