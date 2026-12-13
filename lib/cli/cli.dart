@@ -2,6 +2,7 @@ import 'dart:io';
 
 import '../services/harness_catalog.dart';
 import 'agents_command.dart';
+import 'codex_project_command.dart';
 import 'harnesses_command.dart';
 import 'usage_command.dart';
 import 'version.dart';
@@ -13,6 +14,7 @@ fluttairbar-cli: AI tools on this device, read-only unless you ask.
 
 Usage:
   fluttairbar-cli harnesses [--json] [--only ID,ID] [--update] [--sync-codex-daemon]
+  fluttairbar-cli codex-project [-n|-y]
   fluttairbar-cli usage [--json]
   fluttairbar-cli skills [settings] [--json]
   fluttairbar-cli skills install (SKILL... | --all) [--agent ID] [--replace] [-y|-n]
@@ -34,6 +36,8 @@ Commands:
              changed without a flag. --update installs verified releases
              (npm and GitHub releases must be 14 days old); --sync-codex-daemon
              syncs Codex to its self-updating background daemon.
+  codex-project  Preview or install a Linux profile for codex -p project.
+             Start it inside a project. No approvals or shell network access.
   usage      Codex, Claude and Cursor usage windows from the sessions already
              on this device. --json prints schema fluttairbar.usage.v1.
              Never prints tokens, emails or account ids, and never rewrites
@@ -133,6 +137,8 @@ Future<int> runCli(
     return 0;
   }
   switch (command) {
+    case 'codex-project':
+      return runCodexProjectCommand(rest, out: output, err: errors);
     case 'harnesses':
       return runHarnessesCommand(rest, out: output, err: errors);
     case 'usage':

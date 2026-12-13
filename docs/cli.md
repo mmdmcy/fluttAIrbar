@@ -82,6 +82,20 @@ Exit codes: `0` when the command ran (also when a provider is signed out or
 expired), `1` when an update, a sync or a change failed (or a quiz answer was
 not as expected), `3` when a change needs approval, `64` for wrong usage.
 
+### Linux project sessions
+
+Preview with `fluttairbar-cli codex-project -n` and install with
+`fluttairbar-cli codex-project -y`. Start `codex -p project` from the
+project root. The default profile and existing sessions stay unchanged.
+A differing profile is left alone.
+
+The profile limits Codex shell commands. Commands outside the permitted
+scope fail without an approval prompt. Git metadata is read-only and
+the shell has no network access. Run commits and pushes separately.
+Avoid starting from a home directory or a parent of multiple repositories.
+The environment-file filters scan up to 12 levels. Keep secrets outside
+the checkout. Review connectors and hooks separately.
+
 ### Agent management
 
 The same command line manages the coding agents on a device: one collection
