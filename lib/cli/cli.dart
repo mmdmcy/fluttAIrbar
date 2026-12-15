@@ -26,7 +26,7 @@ Usage:
   fluttairbar-cli hooks remove HOOK... [-y|-n]
   fluttairbar-cli hooks add ~/PATH [-y|-n]
   fluttairbar-cli quiz [--agent ID] [--json]
-  fluttairbar-cli conversations [pack | copy [-n]] [--exclude TEXT]... [--json]
+  fluttairbar-cli conversations [pack | copy [-n] | verify claude | verify codex] [--exclude TEXT]... [--json]
   fluttairbar-cli version
   fluttairbar-cli --help
 
@@ -71,7 +71,8 @@ Commands:
              from an empty folder with no tools, and checks the answers.
              Uses the agents' own subscriptions: run it when you mean it.
   conversations
-             Claude Code and Codex history, kept: pack writes a slim copy to
+             Verify compares local JSONL records with the compressed archive.
+             Pack writes Claude Code and Codex history to
              ~/Backups/conversations/DEVICE (every word, screenshots left
              out, gzip, only changed files, never deletes); copy packs both
              devices of each [[pair]] in ~/.config/fluttairbar/

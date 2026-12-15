@@ -1246,6 +1246,118 @@ for line in sys.stdin:
   });
 
   group('conversations', () {
+    test('a failed pack is not reported as a successful backup', () async {
+      final root = Directory.systemTemp.createTempSync('fab-blocked-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final local = tempLocal(root);
+      File('${root.path}/.claude/projects/demo/session.jsonl')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{}\n');
+      File('${root.path}/Backups/conversations/testbox/claude')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('blocks destination directory');
+      final out = StringBuffer();
+      expect(
+        await runConversationsCommand(
+          ['pack', '--json'],
+          out: out,
+          err: StringBuffer(),
+          local: local,
+        ),
+        1,
+      );
+      expect(jsonDecode(out.toString())['error']['code'], 'failed');
+    });
+    test('object order is immaterial but message order is preserved', () async {
+      final root = Directory.systemTemp.createTempSync('fab-order-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final local = tempLocal(root);
+      File('${root.path}/.claude/projects/demo/a.jsonl')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"messages":["first","second"],"id":1}');
+      final archive = File(
+        '${root.path}/Backups/conversations/testbox/claude/projects/demo/a.jsonl.gz',
+      )..createSync(recursive: true);
+      Future<bool> check(String line) async {
+        archive.writeAsBytesSync(gzip.encode(utf8.encode(line)));
+        return (await verifyHistory(
+              local,
+              ConversationSettings(),
+              'claude',
+            ))['ok'] ==
+            true;
+      }
+
+      expect(await check('{"id":1,"messages":["first","second"]}'), isTrue);
+      expect(await check('{"id":1,"messages":["second","first"]}'), isFalse);
+    });
+    test('only identical malformed lines survive verification', () async {
+      final root = Directory.systemTemp.createTempSync('fab-invalid-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final local = tempLocal(root);
+      final input = File('${root.path}/.claude/projects/demo/a.jsonl')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{}\n{unfinished');
+      final settings = ConversationSettings();
+      await pack(local, settings);
+      final report = await verifyHistory(local, settings, 'claude');
+      expect(report['ok'], isTrue);
+      expect(report['unparsed_lines'], 1);
+      expect(report['records'], 1);
+      input.writeAsStringSync('{}\n{changed');
+      expect((await verifyHistory(local, settings, 'claude'))['ok'], isFalse);
+    });
+    for (final provider in ['claude', 'codex']) {
+      test(
+        'verify $provider detects missing, corrupt and edited records',
+        () async {
+          final root = Directory.systemTemp.createTempSync('fab-check-');
+          addTearDown(() => root.deleteSync(recursive: true));
+          final local = tempLocal(root);
+          final dir = provider == 'claude' ? 'projects' : 'sessions';
+          final input = File('${root.path}/.$provider/$dir/demo/a.jsonl')
+            ..createSync(recursive: true);
+          final archive = File(
+            '${root.path}/Backups/conversations/testbox/$provider/$dir/demo/a.jsonl.gz',
+          );
+          final settings = ConversationSettings();
+          Future<bool> ok() async =>
+              (await verifyHistory(local, settings, provider))['ok'] == true;
+          expect(await ok(), isFalse);
+          input.writeAsStringSync(
+            '{"text":"private-fixture"}\n{"type":"input_image","image_url":"data:image/png;base64,QQ=="}\n',
+          );
+          await pack(local, settings);
+          expect(await ok(), isTrue);
+          expect(gzip.decode(archive.readAsBytesSync()), isNotEmpty);
+          final out = StringBuffer();
+          expect(
+            await runConversationsCommand(
+              ['verify', provider, '--json'],
+              out: out,
+              err: StringBuffer(),
+              local: local,
+            ),
+            0,
+          );
+          expect(jsonDecode(out.toString())['records'], 2);
+          expect(out.toString(), isNot(contains('private-fixture')));
+          archive.writeAsBytesSync(
+            gzip.encode(utf8.encode('${input.readAsStringSync()}{}\n')),
+          );
+          expect(await ok(), isFalse);
+          archive.writeAsBytesSync(
+            gzip.encode(utf8.encode('{"text":"edited"}\n')),
+          );
+          expect(await ok(), isFalse);
+          archive.writeAsBytesSync([0, 1]);
+          expect(await ok(), isFalse);
+          archive.deleteSync();
+          expect(await ok(), isFalse);
+        },
+      );
+    }
+
     test('screenshots leave and words stay', () {
       final count = [0];
       final claude = utf8.encode(
@@ -1263,11 +1375,21 @@ for line in sys.stdin:
       expect(utf8.decode(slimLine(codex, count)), isNot(contains('AAAA')));
       expect(count[0], 2);
 
+      final words = utf8.encode(
+        jsonEncode({'text': 'data:image/png;base64,${'A' * 400}'}),
+      );
+      expect(slimLine(words, count), words);
+      final small = utf8.encode(
+        '{"type":"input_image","image_url":"data:image/png;base64,QQ=="}',
+      );
+      expect(utf8.decode(slimLine(small, count)), isNot(contains('QQ==')));
+      expect(count[0], 3);
+
       final plain = utf8.encode('{"text":"no pictures here"}');
       expect(slimLine(plain, count), plain);
       final broken = utf8.encode('{not json base64');
       expect(slimLine(broken, count), broken);
-      expect(count[0], 2);
+      expect(count[0], 3);
     });
 
     test('copies keep their names', () {
@@ -1291,7 +1413,7 @@ for line in sys.stdin:
         final session = File('${root.path}/.codex/sessions/2026/s.jsonl')
           ..createSync(recursive: true)
           ..writeAsStringSync(
-            '{"a":1}\n{"b":"data:image/png;base64,${'Q' * 300}"}\n{"c":"last line without a newline"}',
+            '{"a":1}\n{"type":"input_image","image_url":"data:image/png;base64,${'Q' * 300}"}\n{"c":"last line without a newline"}',
           );
         final settings = ConversationSettings();
         final first = await pack(local, settings);
@@ -1340,6 +1462,38 @@ for line in sys.stdin:
       );
       final report = await pack(local, ConversationSettings());
       expect([report['packed'], report['unchanged']], [0, 1]);
+    });
+
+    test('same-size changes in the same second are packed', () async {
+      final root = Directory.systemTemp.createTempSync('fab-mtime-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final local = tempLocal(root);
+      final session = File('${root.path}/.codex/sessions/a.jsonl')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"text":"first"}\n');
+      await pack(local, ConversationSettings());
+      session.writeAsStringSync('{"text":"other"}\n');
+      // Dart's setLastModified can round to seconds. Set the cached time instead.
+      final (size, micros) = fileState(session.path)!;
+      File(
+        '${root.path}/Backups/conversations/testbox/.manifest.json',
+      ).writeAsStringSync(
+        jsonEncode({
+          'codex/sessions/a.jsonl': [
+            size,
+            micros ~/ 1000000 * 1000000 + (micros + 1000) % 1000000,
+          ],
+        }),
+      );
+      final report = await pack(local, ConversationSettings());
+      expect(report['packed'], 1);
+      final copy = File(
+        '${root.path}/Backups/conversations/testbox/codex/sessions/a.jsonl.gz',
+      );
+      expect(
+        utf8.decode(gzip.decode(copy.readAsBytesSync())),
+        contains('other'),
+      );
     });
 
     test(

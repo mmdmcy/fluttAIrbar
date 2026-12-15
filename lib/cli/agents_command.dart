@@ -556,7 +556,7 @@ Future<int> runQuizCommand(
   }
 });
 
-/// `fluttairbar-cli conversations [pack|copy]`.
+/// `fluttairbar-cli conversations [pack|copy|verify claude|verify codex]`.
 Future<int> runConversationsCommand(
   List<String> args, {
   required StringSink out,
@@ -573,10 +573,29 @@ Future<int> runConversationsCommand(
       .loadConversationSettings(store)
       .excluding(opts.exclude);
   final command = opts.words.isEmpty ? 'status' : opts.words.first;
+  if (command == 'verify' &&
+      opts.words.length == 2 &&
+      const {'claude', 'codex'}.contains(opts.words.last)) {
+    final report = await conversations.verifyHistory(
+      here,
+      settings,
+      opts.words.last,
+    );
+    final summary =
+        '${report["session_files"]} session files, ${report["records"]} records, ${report["unparsed_lines"]} unparsed original lines preserved, ${report["excluded_files"]} excluded files, ${report["failed"]} failed';
+    if (report['ok'] != true) {
+      throw CliFailure(
+        1,
+        'No complete verified history: $summary ${report['errors']}',
+      );
+    }
+    _emit(opts, out, report, 'Verified $summary');
+    return;
+  }
   if (opts.words.length > 1) {
     throw CliFailure(
       64,
-      'usage: fluttairbar-cli conversations [pack|copy] [--exclude TEXT]...',
+      'usage: fluttairbar-cli conversations [pack|copy|verify claude|verify codex] [--exclude TEXT]...',
     );
   }
   switch (command) {
@@ -590,6 +609,12 @@ Future<int> runConversationsCommand(
         return;
       }
       final report = await conversations.pack(here, settings);
+      if ((report['failed'] as List).isNotEmpty) {
+        throw CliFailure(
+          1,
+          'Could not pack ${(report["failed"] as List).length} file(s)',
+        );
+      }
       _emit(opts, out, report, conversations.textPack(report));
     case 'copy':
       final names = {...opts.rsh.keys, ...opts.hosts.keys, ...opts.pack.keys};
@@ -611,7 +636,7 @@ Future<int> runConversationsCommand(
     default:
       throw CliFailure(
         64,
-        'unknown conversations command "$command": status, pack, copy',
+        'unknown conversations command "$command": status, pack, copy, verify claude, verify codex',
       );
   }
 });

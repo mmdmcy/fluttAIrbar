@@ -35,6 +35,7 @@
 /// `session_index.jsonl`. Never sign-ins, caches or packages.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -281,12 +282,10 @@ LeftOut findLeftOut(Local local, List<String> exclude, String folder) {
   }
 
   for (final from in ['sessions', 'archived_sessions']) {
-    final seen = <String>{};
     final base = '${local.home}/.codex/$from';
     for (final source in filesBelow(base)) {
       if (!source.endsWith('.jsonl')) continue;
       final relative = 'codex/$from/${source.substring(base.length + 1)}';
-      seen.add(relative);
       codex(relative, source);
     }
     final copies = '$folder/codex/$from';
@@ -294,72 +293,68 @@ LeftOut findLeftOut(Local local, List<String> exclude, String folder) {
       if (!copy.endsWith('.jsonl.gz')) continue;
       final relative =
           'codex/$from/${copy.substring(copies.length + 1, copy.length - 3)}';
-      if (!seen.contains(relative)) codex(relative, copy);
+      codex(relative, copy);
     }
   }
   return left;
 }
 
-/// How a Codex session names its folder, and the byte that ends the name: a
-/// record's `"cwd":"…"`, and in sessions older than that, `<cwd>…</cwd>` in
-/// the environment it was told about. Either sits inside a JSON string.
-final _cwdKeys = [
-  (ascii.encode('"cwd":"'), 0x22),
-  (ascii.encode('<cwd>'), 0x3c),
-];
-
-/// Finds the first folder name in a stream of bytes.
+/// Finds a folder in JSONL records, preferring session metadata over older
+/// environment context text. Transcript text is never treated as metadata.
 class _CwdFinder implements Sink<List<int>> {
   String? cwd;
-  Uint8List _rest = Uint8List(0);
+  String? _environmentCwd;
+  final _line = BytesBuilder(copy: false);
 
-  @override
-  void add(List<int> chunk) {
-    if (cwd != null) return;
-    final bytes =
-        (BytesBuilder(copy: false)
-              ..add(_rest)
-              ..add(chunk))
-            .takeBytes();
-    var at = -1, start = 0, end = 0;
-    for (final (key, last) in _cwdKeys) {
-      final found = _indexOf(bytes, key);
-      if (found >= 0 && (at < 0 || found < at)) {
-        (at, start, end) = (found, found + key.length, last);
+  void _record() {
+    try {
+      final record = jsonDecode(utf8.decode(_line.takeBytes()));
+      if (record is! Map) return;
+      final type = record['type'];
+      final payload = record['payload'];
+      if ((type == 'session_meta' || type == 'turn_context' || type == null) &&
+          payload is Map &&
+          payload['cwd'] is String &&
+          (payload['cwd'] as String).isNotEmpty) {
+        cwd = payload['cwd'] as String;
+        return;
       }
-    }
-    if (at < 0) {
-      // Keep what could be the start of a key cut by the chunk's end.
-      final keep = bytes.length - 6;
-      _rest = keep > 0 ? Uint8List.sublistView(bytes, keep) : bytes;
-      return;
-    }
-    for (var i = start; i < bytes.length; i++) {
-      if (bytes[i] == 0x5c) {
-        i++; // an escaped character
-        continue;
+      if (type != 'message' || record['content'] is! List) return;
+      for (final item in record['content'] as List) {
+        if (item is! Map || item['text'] is! String) continue;
+        final text = item['text'] as String;
+        final environment = RegExp(
+          r'<environment_context>\s*<cwd>([^<]+)</cwd>',
+        ).firstMatch(text);
+        _environmentCwd ??= environment?.group(1);
       }
-      if (bytes[i] != end) continue;
-      try {
-        final escaped = utf8.decode(Uint8List.sublistView(bytes, start, i));
-        cwd = jsonDecode('"$escaped"') as String;
-      } on Object {
-        cwd = '';
-      }
-      return;
+    } on Object {
+      // A malformed line cannot supply reliable metadata.
     }
-    // The name goes on in the next chunk.
-    _rest = Uint8List.sublistView(bytes, at);
   }
 
   @override
-  void close() {}
+  void add(List<int> chunk) {
+    var start = 0;
+    for (var i = 0; i < chunk.length; i++) {
+      if (chunk[i] != 10) continue;
+      _line.add(chunk.sublist(start, i));
+      _record();
+      if (cwd != null) return;
+      start = i + 1;
+    }
+    _line.add(chunk.sublist(start));
+  }
+
+  @override
+  void close() {
+    if (cwd == null) _record();
+    cwd ??= _environmentCwd;
+  }
 }
 
-/// The folder a Codex session ran in: the first one its records name (its
-/// `session_meta` or a `turn_context`, in older sessions the environment
-/// context), read from the start of the file, and through gzip for a `.gz`
-/// copy. Null when it names none.
+/// The folder a Codex session ran in, from its metadata or older environment
+/// context. Reads JSONL and gzip copies; null when neither names a folder.
 String? sessionCwd(String path) {
   final found = _CwdFinder();
   RandomAccessFile? file;
@@ -373,13 +368,14 @@ String? sessionCwd(String path) {
       if (chunk.isEmpty) break;
       input.add(chunk);
     }
+    input.close();
   } on Object {
-    // Unreadable or broken: what was found so far counts.
+    // Unreadable or broken: valid records read so far still count.
+    found.close();
   } finally {
     file?.closeSync();
   }
-  final cwd = found.cwd;
-  return cwd == null || cwd.isEmpty ? null : cwd;
+  return found.cwd;
 }
 
 List<Map<String, Object?>> _tables(Object? value, String name) {
@@ -419,7 +415,7 @@ class CopyState {
 
 /// Every regular file below [path] (or [path] itself), sorted; links are
 /// not followed and unreadable folders are skipped.
-List<String> filesBelow(String path) {
+List<String> filesBelow(String path, {bool strict = false}) {
   final out = <String>[];
   final stack = [path];
   while (stack.isNotEmpty) {
@@ -433,6 +429,7 @@ List<String> filesBelow(String path) {
           Directory(next).listSync(followLinks: false).map((e) => e.path),
         );
       } on FileSystemException {
+        if (strict) rethrow;
         // An unreadable folder: what can be read is still copied.
       }
     }
@@ -440,12 +437,12 @@ List<String> filesBelow(String path) {
   return out..sort();
 }
 
-/// (size, mtime in seconds) of a file.
+/// (size, mtime in microseconds) of a file.
 (int, int)? fileState(String path) {
   try {
     final stat = File(path).statSync();
     if (stat.type == FileSystemEntityType.notFound) return null;
-    return (stat.size, stat.modified.millisecondsSinceEpoch ~/ 1000);
+    return (stat.size, stat.modified.microsecondsSinceEpoch);
   } on FileSystemException {
     return null;
   }
@@ -469,6 +466,13 @@ Object? stripImages(Object? value, List<int> count) {
       value['data'] = '[$_note: ${data.length * 3 ~/ 4 ~/ 1024} KB]';
       return value;
     }
+    if ((type == 'input_image' || type == 'image') &&
+        value['image_url'] is String &&
+        (value['image_url'] as String).startsWith('data:image/')) {
+      final data = value['image_url'] as String;
+      count[0]++;
+      value['image_url'] = '[$_note: ${data.length * 3 ~/ 4 ~/ 1024} KB]';
+    }
     for (final key in value.keys.toList()) {
       value[key] = stripImages(value[key], count);
     }
@@ -479,12 +483,6 @@ Object? stripImages(Object? value, List<int> count) {
       value[i] = stripImages(value[i], count);
     }
     return value;
-  }
-  if (value is String &&
-      value.startsWith('data:image/') &&
-      value.length > 200) {
-    count[0]++;
-    return '[$_note: ${value.length * 3 ~/ 4 ~/ 1024} KB]';
   }
   return value;
 }
@@ -530,6 +528,117 @@ String copyName(String relative, String source) =>
 String extraName(String path) => path
     .replaceAll(RegExp(r'^/+|/+$'), '')
     .replaceAll(RegExp(r'[^A-Za-z0-9._]'), '-');
+
+// Older packers reordered object keys. Message and content arrays stay ordered.
+bool _sameJson(Object? a, Object? b) {
+  if (a is Map && b is Map) {
+    return a.length == b.length &&
+        a.keys.every((k) => b.containsKey(k) && _sameJson(a[k], b[k]));
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_sameJson(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
+/// Compare every included JSONL record in order, without printing its contents.
+/// Only the same structured image fields that pack removes may differ.
+Future<Map<String, Object?>> verifyHistory(
+  Local local,
+  ConversationSettings settings,
+  String provider,
+) async {
+  final folder = '${local.home}/$backupRoot/${local.device}';
+  final left = findLeftOut(local, settings.exclude, folder);
+  var files = 0, records = 0, failed = 0, skipped = 0, sessions = 0, opaque = 0;
+  final errors = <String, int>{};
+  for (final (from, to) in historySources) {
+    if (!to.startsWith('$provider/')) continue;
+    final root = '${local.home}/$from';
+    for (final path in filesBelow(root, strict: true)) {
+      if (!path.endsWith('.jsonl')) continue;
+      final relative = '$to${path.substring(root.length)}';
+      final name = copyName(relative, path);
+      if (left.leavesOut(name)) {
+        skipped++;
+        continue;
+      }
+      files++;
+      final history = _historyFiles.contains(relative);
+      final lines = StreamIterator(
+        File('$folder/$name')
+            .openRead()
+            .transform(gzip.decoder)
+            .transform(utf8.decoder)
+            .transform(const LineSplitter()),
+      );
+      try {
+        final before = fileState(path);
+        var count = 0;
+        await for (final line in File(
+          path,
+        ).openRead().transform(utf8.decoder).transform(const LineSplitter())) {
+          Object? value;
+          try {
+            value = jsonDecode(line);
+          } on FormatException {
+            // Preserve a damaged source line verbatim, but never count it as JSON.
+            if (!await lines.moveNext() || lines.current != line) rethrow;
+            opaque++;
+            continue;
+          }
+          if (history && left.dropsLine(value)) continue;
+          if (!await lines.moveNext()) throw const FormatException('short');
+          if (lines.current != line) {
+            final archived = jsonDecode(lines.current);
+            if (!_sameJson(value, archived) &&
+                !_sameJson(stripImages(value, [0]), archived)) {
+              throw const FormatException('changed');
+            }
+          }
+          count++;
+        }
+        if (await lines.moveNext() ||
+            before == null ||
+            before != fileState(path)) {
+          throw const FormatException('extra or unstable');
+        }
+        records += count;
+        if (!history && count > 0) sessions++;
+      } on Object catch (error) {
+        final reason =
+            error is FormatException &&
+                const {
+                  'changed',
+                  'short',
+                  'extra or unstable',
+                }.contains(error.message)
+            ? error.message
+            : error.runtimeType.toString();
+        errors.update(reason, (n) => n + 1, ifAbsent: () => 1);
+        failed++;
+      } finally {
+        await lines.cancel();
+      }
+    }
+  }
+  return {
+    'schema_version': conversationsSchema,
+    'provider': provider,
+    'files': files,
+    'session_files': sessions,
+    'unparsed_lines': opaque,
+    'records': records,
+    'excluded_files': skipped,
+    'failed': failed,
+    'errors': errors,
+    'ok': failed == 0 && sessions > 0,
+  };
+}
 
 /// Writes the slim copy of [source] to [target] (through a temporary file).
 /// A line whose record [drop] says no to is left out and counted in
@@ -907,6 +1016,11 @@ Future<Map<String, Object?>> copy({
           'packing on $peer did not apply exclude ${missing.map((t) => '"$t"').join(', ')} (its packer is older than exclude): nothing copied from $peer; update it',
         );
       }
+      if (theirs['failed'] is List && (theirs['failed'] as List).isNotEmpty) {
+        throw ConversationsError(
+          'packing on $peer failed: ${(theirs['failed'] as List).join(', ')}',
+        );
+      }
       final target = '${local.home}/$backupRoot/$peer';
       Directory(target).createSync(recursive: true);
       runs.add(
@@ -928,6 +1042,17 @@ Future<Map<String, Object?>> copy({
     }
     if (localError != null) {
       runs.add(_run(me, peer, 'failed', 'packing here: $localError'));
+      continue;
+    }
+    if (mine?['failed'] is List && (mine!['failed'] as List).isNotEmpty) {
+      runs.add(
+        _run(
+          me,
+          peer,
+          'failed',
+          'packing here: ${(mine['failed'] as List).join(', ')}',
+        ),
+      );
       continue;
     }
     try {
@@ -1027,7 +1152,7 @@ Map<String, Object?> status(Local local, ConversationSettings settings) {
         if (state == null) continue;
         files++;
         bytes += state.$1;
-        if (state.$2 > newest) newest = state.$2;
+        if (state.$2 ~/ 1000000 > newest) newest = state.$2 ~/ 1000000;
       }
       copies.add({
         'device': entry.path.split('/').last,
