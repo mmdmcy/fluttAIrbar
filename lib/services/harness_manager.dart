@@ -199,18 +199,22 @@ class HarnessManager {
   Future<HarnessUpdateReport> updateAll(
     Iterable<HarnessStatus> statuses, {
     bool allowEarlyRelease = false,
+    bool includeStatusOnly = false,
     void Function(HarnessStatus status)? onStart,
     void Function(HarnessUpdateResult result)? onComplete,
   }) async {
     final results = <HarnessUpdateResult>[];
     for (final status in statuses.where(
-      (status) => status.updateCandidate || status.daemonSyncCandidate,
+      (status) =>
+          status.updateCandidate ||
+          status.daemonSyncCandidate ||
+          (includeStatusOnly && status.definition.statusOutput),
     )) {
       onStart?.call(status);
       // A verified npm release supersedes the daemon: npm latest is never
       // older than what the daemon runs, and the daemon's own updater closes
       // any residual gap on its next scheduled pass.
-      final result = status.updateCandidate
+      final result = status.updateCandidate || !status.definition.supportsUpdate
           ? await update(status, allowEarlyRelease: allowEarlyRelease)
           : await syncToDaemon(status);
       results.add(result);
@@ -699,7 +703,13 @@ class HarnessManager {
       executablePath,
       definition.versionArgs,
     );
-    var currentVersion = _versionFrom(versionResult.stdout);
+    final healthLine = definition.statusOutput
+        ? _firstLine(versionResult.stdout)
+        : null;
+    var currentVersion = _versionFrom(
+      versionResult.stdout,
+      requireVersion: definition.statusOutput,
+    );
     final originalExecutablePath = executablePath;
     final originalVersion = currentVersion;
     var releaseLookup = const _ReleaseLookup();
@@ -822,6 +832,7 @@ class HarnessManager {
       daemonVersion: daemonVersion,
       release: releaseLookup.release,
       checkError: checkError,
+      health: healthLine == null ? null : _redact(healthLine),
       installSource: installSource,
       additionalExecutableVersions: additionalExecutableVersions,
       otherCopies: otherCopies,
@@ -1117,13 +1128,13 @@ class HarnessManager {
     return null;
   }
 
-  String? _versionFrom(String output) {
+  String? _versionFrom(String output, {bool requireVersion = false}) {
     final cleaned = _clean(output);
     final match = RegExp(
       r'v?([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)',
     ).firstMatch(cleaned);
     if (match != null) return match.group(1);
-    return _firstLine(cleaned);
+    return requireVersion ? null : _firstLine(cleaned);
   }
 
   String _commandFailure(CommandResult result, {String? prefix}) {

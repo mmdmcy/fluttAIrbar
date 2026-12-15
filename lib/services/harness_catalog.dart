@@ -5,6 +5,18 @@ class HarnessCatalog {
 
   static List<HarnessDefinition> get definitions => const [
     HarnessDefinition(
+      id: 'openclaw',
+      displayName: 'OpenClaw',
+      executable: 'openclaw-status',
+      versionArgs: ['status'],
+      updateArgs: [],
+      updateSource: HarnessUpdateSource.officialChannel,
+      configs: [],
+      supportsUpdate: false,
+      statusOutput: true,
+      description: 'Read-only status from the local OpenClaw adapter.',
+    ),
+    HarnessDefinition(
       id: 'pi',
       displayName: 'Pi coding agent',
       executable: 'pi',

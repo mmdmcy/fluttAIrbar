@@ -76,7 +76,10 @@ Future<int> runHarnessesCommand(
       return 0;
     }
 
-    final report = await manager.updateAll(statuses);
+    final report = await manager.updateAll(
+      statuses,
+      includeStatusOnly: only.isNotEmpty,
+    );
     if (jsonOutput) {
       out.writeln(jsonEncode(report.results.map(harnessResultJson).toList()));
     } else {
@@ -131,6 +134,10 @@ void _printStatuses(StringSink out, List<HarnessStatus> statuses) {
     final daemon = status.daemonAhead
         ? ' · daemon ${status.daemonVersion} ahead'
         : '';
+    if (status.health != null) {
+      out.writeln(status.health);
+      continue;
+    }
     final error = status.checkError == null ? '' : ' · ${status.checkError}';
     out.writeln(
       '${status.definition.id}: $version$release$eligibleText$daemon$error',
@@ -165,6 +172,7 @@ Map<String, Object?> harnessStatusJson(HarnessStatus status) {
     'ageGateSatisfied': status.ageGateSatisfied(),
     'updateSource': status.updateSource.name,
     'checkError': status.checkError,
+    if (status.health != null) 'health': status.health,
     'otherCopies': status.otherCopies
         .map((copy) => {'path': copy.path, 'version': copy.version})
         .toList(),

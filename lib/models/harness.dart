@@ -53,6 +53,7 @@ class HarnessDefinition {
     this.updateWithNpmGlobal = false,
     this.npmMinReleaseAgeExempt = false,
     this.daemonVersionArgs,
+    this.statusOutput = false,
   });
 
   final String id;
@@ -79,6 +80,9 @@ class HarnessDefinition {
   /// app-server daemon) for its version. The reply is JSON with the daemon
   /// version in `managedCodexVersion` or `appServerVersion`.
   final List<String>? daemonVersionArgs;
+
+  /// The version command returns a health line rather than a version alone.
+  final bool statusOutput;
 
   List<String> get packageCandidates => [
     if (npmPackage != null && npmPackage!.isNotEmpty) npmPackage!,
@@ -181,6 +185,7 @@ class HarnessStatus {
     this.daemonVersion,
     this.release,
     this.checkError,
+    this.health,
     this.installSource,
     this.additionalExecutableVersions = const {},
     this.otherCopies = const [],
@@ -194,6 +199,7 @@ class HarnessStatus {
   final String? daemonVersion;
   final HarnessRelease? release;
   final String? checkError;
+  final String? health;
 
   /// How this particular installation updates, when it differs from the
   /// definition. Claude Code's native install follows its official channel,
