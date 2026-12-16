@@ -38,6 +38,20 @@ void main() {
     ])
       key: 'unknown',
   };
+  test('desktop privacy fields are tri-state, never raw config', () {
+    final raw = fixture();
+    Map settings() => parseWindowsPrivacy(jsonEncode(raw))['settings'] as Map;
+    for (final key in ['dshProfileSessionLog', 'geminiDiagnostics']) {
+      expect(settings()[key], 'unknown');
+      raw[key] = 'false';
+      expect(settings()[key], 'false');
+      raw[key] = 'true';
+      expect(settings()[key], 'true');
+      raw[key] = 'sensitive-value';
+      expect(settings, throwsFormatException);
+      raw.remove(key);
+    }
+  });
   test('Gemini desktop and helpers keep independent traffic counts', () {
     final raw = fixture();
     raw['Gemini'] = ['1.27.4', 6, 2, 0, 'gemini.google.com'];

@@ -22,6 +22,12 @@ metrics when recognizable. Codex reports allowlisted user-level provider,
 sandbox and approval settings. Profile overrides, alternative endpoints,
 launch flags and fallback routes can differ. These fields cannot identify
 the actual recipient or effective access of a running session.
+Gemini diagnostics and the DeepSeek Harness session-log switch are
+local choices. The latter requires a single default-home profile and
+the canonical desktop patch without a home override. Missing or
+ambiguous values stay unknown. Neither switch proves that model training,
+other analytics or feedback uploads are off.
+
 A DNS hint is a cached address match against a fixed domain list.
 Shared addresses can match unrelated services. An empty list can also
 mean the cache was unavailable. No lookup is sent. Neither a connection

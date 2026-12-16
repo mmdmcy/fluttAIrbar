@@ -85,6 +85,50 @@ if(Test-Path -LiteralPath $f -PathType Leaf){
     } catch {}
   }
 }
+function Read-DshLogFlag([string]$text){
+  # Only the single canonical entry produced by the Desktop settings form.
+  if(([regex]::Matches($text,'session-log-deepseek')).Count -ne 2){return "unknown"}
+  $pattern='(?m)^- id: session-log-deepseek\r?\n  name: "@deepseek-ai/dsh-session-log-deepseek"\r?\n  config:\r?\n    enabled: (true|false)(?:\r?\n)*(?=^- id: |\z)'
+  if($text -cmatch $pattern){return $Matches[1]}
+  return "unknown"
+}
+function Read-GeminiDiagnosticFlag([string]$text){
+  if(([regex]::Matches($text,'"diagnosticConsent"\s*:')).Count -ne 1){return "unknown"}
+  try {
+    $j=$text|ConvertFrom-Json -ErrorAction Stop
+    if($j -is [pscustomobject] -and $j.diagnosticConsent -is [bool]){return $j.diagnosticConsent.ToString().ToLowerInvariant()}
+  } catch {}
+  return "unknown"
+}
+function Test-PlainItem($item){
+  return $null -ne $item -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+}
+$r["dshProfileSessionLog"]="unknown"
+$r["geminiDiagnostics"]="unknown"
+try {
+  $root=Get-Item -LiteralPath (Join-Path $env:USERPROFILE ".dsh") -Force
+  if((Test-PlainItem $root) -and !(Test-Path -LiteralPath (Join-Path $root.FullName "cordis.patch.yml"))){
+    $profiles=Get-Item -LiteralPath (Join-Path $root.FullName "profiles") -Force
+    if(Test-PlainItem $profiles){
+      $dirs=@(Get-ChildItem -LiteralPath $profiles.FullName -Directory -Force)
+      if($dirs.Count -eq 1 -and (Test-PlainItem $dirs[0])){
+        $f=Get-Item -LiteralPath (Join-Path $dirs[0].FullName "cordis.patch.yml") -Force
+        if((Test-PlainItem $f) -and !$f.PSIsContainer -and $f.Length -lt 524288){
+          $r["dshProfileSessionLog"]=Read-DshLogFlag (Get-Content -Raw -LiteralPath $f.FullName)
+        }
+      }
+    }
+  }
+} catch {}
+try {
+  $dir=Get-Item -LiteralPath (Join-Path $env:APPDATA "Gemini") -Force
+  if(Test-PlainItem $dir){
+    $f=Get-Item -LiteralPath (Join-Path $dir.FullName "settings.json") -Force
+    if((Test-PlainItem $f) -and !$f.PSIsContainer -and $f.Length -lt 524288){
+      $r["geminiDiagnostics"]=Read-GeminiDiagnosticFlag (Get-Content -Raw -LiteralPath $f.FullName)
+    }
+  }
+} catch {}
 $r|ConvertTo-Json -Compress
 ''';
 
@@ -185,7 +229,13 @@ Map<String, Object> parseWindowsPrivacy(String raw) {
     }
     flags[key] = value as String;
   }
-  for (final key in ['hermesProvider', 'zedMetrics', 'zedDiagnostics']) {
+  for (final key in [
+    'hermesProvider',
+    'zedMetrics',
+    'zedDiagnostics',
+    'geminiDiagnostics',
+    'dshProfileSessionLog',
+  ]) {
     final value = data[key] ?? 'unknown';
     final allowed = key == 'hermesProvider'
         ? const {
@@ -202,7 +252,7 @@ Map<String, Object> parseWindowsPrivacy(String raw) {
   }
   return {
     'scope':
-        'Windows desktop processes, user environment and default Hermes and Zed config. Child backends excluded. DNS cache matches are hints only.',
+        'Windows desktop processes, user environment and selected Hermes, Zed, Gemini and DeepSeek settings. Profile flags cannot prove runtime routing or account consent. Child backends excluded. DNS cache matches are hints only.',
     'apps': apps,
     'settings': flags,
   };
