@@ -13,7 +13,9 @@ Python or Node process may hide an agent. The flags describe this shell
 and selected Codex user settings. Other profiles and command overrides
 can differ.
 
-On Windows the check covers Hermes Agent, Kimi and DeepSeek Harness.
+Windows matches process names including Claude, Zed, Hermes Agent,
+Kimi, its web bridge and DeepSeek Harness. A name match cannot
+authenticate the binary or distinguish every CLI from its desktop app.
 It reads process counts, file versions, TCP counts, user environment
 flags and two shared-metrics fields in the default Hermes config.
 A DNS hint is a cached address match against a fixed domain list.

@@ -20,6 +20,7 @@ const _switches = [
   'PI_TELEMETRY',
   'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
   'DISABLE_TELEMETRY',
+  'DISABLE_ERROR_REPORTING',
 ];
 const _values = {
   '1',
@@ -89,6 +90,13 @@ Map<String, Object> localPrivacy(Map<String, String> env) {
     'deepseek': 'dsh',
     'gemini': 'gemini',
     'aider': 'aider',
+    'zed': 'zed',
+    'grok-bot': 'grok-bot',
+    'claude-desktop': 'claude-desktop',
+    'deepseek-lab': 'deepseek-lab',
+    'ollama': 'ollama',
+    'openclaw-status': 'openclaw-status',
+    'code': 'code',
   };
   return {
     'scope': 'Local PATH file presence and CLI config flags',
@@ -138,6 +146,11 @@ Future<Map<String, Object>> _localSnapshot() async {
           'gemini',
           'aider',
           'openclaw',
+          'zed',
+          'grok-bot',
+          'claude-desktop',
+          'code',
+          'ollama',
         });
       }
     } on ProcessException {

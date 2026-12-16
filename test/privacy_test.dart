@@ -60,6 +60,20 @@ void main() {
         'Kimi': row,
         'Hermes Agent': row,
         'DeepSeek Harness': row,
+        for (final app in [
+          'Claude',
+          'kimi-webbridge',
+          'zed',
+          'Cursor',
+          'Code',
+          'ChatGPT',
+          'Ollama',
+          'codex',
+          'claude-code',
+          'opencode',
+          'dsh',
+        ])
+          app: row,
         for (final name in [
           'sharedMetrics',
           'sendMetrics',
@@ -68,6 +82,9 @@ void main() {
           'DSH_TELEMETRY_MODE',
           'KIMI_DISABLE_TELEMETRY',
           'OTEL_SDK_DISABLED',
+          'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+          'DISABLE_TELEMETRY',
+          'DISABLE_ERROR_REPORTING',
         ])
           name: 'unknown',
         'extra': 'hidden',
@@ -75,6 +92,10 @@ void main() {
       final report = parseWindowsPrivacy(jsonEncode(data));
       expect(jsonEncode(report), isNot(contains('hidden')));
       expect(jsonEncode(report), contains('"nonLoopbackListeners":null'));
+      expect(
+        (report['apps'] as Map).keys,
+        containsAll(['Claude', 'zed', 'kimi-webbridge']),
+      );
       row.last = 'private.example';
       expect(
         () => parseWindowsPrivacy(jsonEncode(data)),

@@ -5,12 +5,12 @@ import 'dart:io';
 // text from another device, even when the transport reports an error.
 const windowsProbe = r'''
 $ErrorActionPreference="Stop"
-$names=@("Hermes Agent","Kimi","DeepSeek Harness")
+$names=@("Hermes Agent","Kimi","DeepSeek Harness","Claude", "kimi-webbridge", "zed", "Cursor", "Code", "ChatGPT", "Ollama", "codex", "claude-code", "opencode", "dsh")
 $apps=Get-Process -Name $names -ErrorAction SilentlyContinue
 $tcp=$null
 try {$tcp=@(Get-NetTCPConnection -ErrorAction Stop)} catch {}
 $r=[ordered]@{}
-$domains=@("deepseek.com","deepseeksvc.com","kimi.com","kimi.ai","moonshot.ai","nousresearch.com","openai.com","chatgpt.com","openrouter.ai","posthog.com","sentry.io")
+$domains=@("deepseek.com","deepseeksvc.com","kimi.com","kimi.ai","moonshot.ai","nousresearch.com","openai.com","chatgpt.com","openrouter.ai","posthog.com","sentry.io","anthropic.com", "claude.ai", "claude.com", "zed.dev", "cursor.com", "cursor.sh", "ollama.com")
 $cache=$null
 try {$cache=@(Get-DnsClientCache -ErrorAction Stop)} catch {}
 foreach($name in $names){
@@ -38,7 +38,7 @@ foreach($name in $names){
   }
   $r[$name]=@($v,$group.Count,$remote,$listen,($hints -join ","))
 }
-foreach($k in @("DO_NOT_TRACK","DSH_TELEMETRY_DISABLED","DSH_TELEMETRY_MODE","KIMI_DISABLE_TELEMETRY","OTEL_SDK_DISABLED")){
+foreach($k in @("DO_NOT_TRACK","DSH_TELEMETRY_DISABLED","DSH_TELEMETRY_MODE","KIMI_DISABLE_TELEMETRY","OTEL_SDK_DISABLED","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING")){
   $v=[Environment]::GetEnvironmentVariable($k,"User")
   $r[$k]=if(!$v){"unset"}elseif ($v -cin @("true","false","1","0","DISABLED","FEEDBACK_ONLY")){$v}else{"other"}
 }
@@ -80,8 +80,30 @@ Map<String, Object> parseWindowsPrivacy(String raw) {
     'openrouter.ai',
     'posthog.com',
     'sentry.io',
+    'anthropic.com',
+    'claude.ai',
+    'claude.com',
+    'zed.dev',
+    'cursor.com',
+    'cursor.sh',
+    'ollama.com',
   };
-  for (final name in ['Hermes Agent', 'Kimi', 'DeepSeek Harness']) {
+  for (final name in [
+    'Hermes Agent',
+    'Kimi',
+    'DeepSeek Harness',
+    'Claude',
+    'kimi-webbridge',
+    'zed',
+    'Cursor',
+    'Code',
+    'ChatGPT',
+    'Ollama',
+    'codex',
+    'claude-code',
+    'opencode',
+    'dsh',
+  ]) {
     final row = data[name] as List;
     if (row.length != 5 ||
         row.first is! String ||
@@ -112,6 +134,9 @@ Map<String, Object> parseWindowsPrivacy(String raw) {
     'DSH_TELEMETRY_MODE',
     'KIMI_DISABLE_TELEMETRY',
     'OTEL_SDK_DISABLED',
+    'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+    'DISABLE_TELEMETRY',
+    'DISABLE_ERROR_REPORTING',
     'sharedMetrics',
     'sendMetrics',
   ]) {
