@@ -93,6 +93,46 @@ Map<String, String> _codexSettings(Map<String, String> env) {
   }
 }
 
+// The desktop launcher is independent of the CLI on PATH. Inspect only the
+// canonical AppImage name. Never run Exec or return a local path.
+String zcodeDesktopVersion(Map<String, String> env) {
+  final home = env['HOME'];
+  if (home == null || !p.isAbsolute(home)) return 'unknown';
+  final data = env['XDG_DATA_HOME'] ?? p.join(home, '.local', 'share');
+  if (!p.isAbsolute(data)) return 'unknown';
+  final launcher = p.join(data, 'applications', 'zcode.desktop');
+  bool regular(String path) =>
+      FileSystemEntity.typeSync(path, followLinks: false) ==
+      FileSystemEntityType.file;
+  try {
+    if (!regular(launcher) || File(launcher).lengthSync() > 65536) {
+      return 'unknown';
+    }
+    final lines = File(
+      launcher,
+    ).readAsLinesSync().where((s) => s.startsWith('Exec=')).toList();
+    if (lines.length != 1) return 'unknown';
+    final match = RegExp(
+      r'^Exec=(?:"(/[^"]+)"|(/\S+))(?: %[fFuU])?$',
+    ).firstMatch(lines.single);
+    if (match == null) return 'unknown';
+    final target = match[1] ?? match[2]!;
+    final version = RegExp(
+      r'^ZCode-([0-9]{1,6}(?:\.[0-9]{1,6}){2,3})-linux-(?:x64|arm64)\.AppImage$',
+    ).firstMatch(p.basename(target));
+    if (version == null ||
+        !regular(target) ||
+        File(target).statSync().mode & 0x49 == 0) {
+      return 'unknown';
+    }
+    return version[1]!;
+  } on FileSystemException {
+    return 'unknown';
+  } on FormatException {
+    return 'unknown';
+  }
+}
+
 Map<String, Object> localPrivacy(Map<String, String> env) {
   final dirs = (env['PATH'] ?? '').split(':').where(p.isAbsolute);
   final tools = {
@@ -114,6 +154,8 @@ Map<String, Object> localPrivacy(Map<String, String> env) {
     'scope': 'Local PATH file presence and CLI config flags',
     'environment': {for (final k in _switches) k: privacyValue(env[k])},
     'codex': _codexSettings(env),
+    if (Platform.isLinux)
+      'desktopVersions': {'zcode': zcodeDesktopVersion(env)},
     'commands': {
       for (final e in tools.entries)
         e.key: dirs.any((dir) => File(p.join(dir, e.value)).existsSync()),
@@ -141,7 +183,7 @@ Future<Map<String, Object>> _localSnapshot() async {
   final snapshot = localPrivacy(Platform.environment);
   if (Platform.isLinux) {
     snapshot['scope'] =
-        'Local PATH, config and visible established non-loopback TCP by exact process name. Missing attribution is common for scripts.';
+        'Local PATH, desktop launcher filename, config and visible established non-loopback TCP by exact process name. Missing attribution is common for scripts.';
     snapshot['tcpByProcessName'] = 'unknown';
     try {
       final r = await Process.run('/usr/bin/ss', [

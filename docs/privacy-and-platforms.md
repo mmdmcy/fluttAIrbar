@@ -7,7 +7,10 @@ Run `fluttairbar-cli privacy` locally. Add `--json` for a timestamped
 run `fluttairbar-cli privacy --windows-device NAME` from the machine with
 lmice access. The command starts no agents and sends no model requests.
 
-On Linux, commands indicate files found in PATH. Counts use established
+On Linux, commands indicate files found in PATH. Separately,
+`desktopVersions.zcode` reports the version in the filename of an executable
+AppImage referenced by the user's ZCode menu entry, or unknown. This does
+not verify publisher, package contents, active provider or running state. Counts use established
 non-loopback TCP sockets visible to ss under exact process names. A shared
 Python or Node process may hide an agent. The flags describe this shell
 and selected Codex user settings. Other profiles and command overrides
