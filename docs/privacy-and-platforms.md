@@ -10,7 +10,9 @@ lmice access. The command starts no agents and sends no model requests.
 On Linux, commands indicate files found in PATH. Separately,
 `desktopVersions.zcode` reports the version in the filename of an executable
 AppImage referenced by the user's ZCode menu entry, or unknown. This does
-not verify publisher, package contents, active provider or running state. Counts use established
+not verify publisher, package contents, active provider or running state. The ZCode full-retention boolean concerns local model diagnostics only.
+False means bounded logging. It says nothing about account training.
+Counts use established
 non-loopback TCP sockets visible to ss under exact process names. A shared
 Python or Node process may hide an agent. The flags describe this shell
 and selected Codex user settings. Other profiles and command overrides

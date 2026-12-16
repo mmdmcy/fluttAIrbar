@@ -6,6 +6,38 @@ import 'package:fluttairbar/cli/privacy_changes.dart';
 
 void main() {
   test(
+    'ZCode diagnostic preference accepts an explicit boolean only',
+    () {
+      final dir = Directory.systemTemp.createTempSync();
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final f = File('${dir.path}/.zcode/v2/setting.json')
+        ..createSync(recursive: true);
+      const k = '"modelIoFullRetentionEnabled"';
+      for (final input in [
+        '{}',
+        '{$k:"false"}',
+        '{$k:true,$k:false}',
+        '{"nested":{$k:true}}',
+        '{',
+      ]) {
+        f.writeAsStringSync(input);
+        expect(zcodeFullRetention(dir.path), 'unknown');
+      }
+      f.writeAsStringSync('{$k:false,"private":"never-emit"}');
+      expect(zcodeFullRetention(dir.path), 'false');
+      expect(
+        jsonEncode(localPrivacy({'HOME': dir.path})),
+        isNot(contains('never-emit')),
+      );
+      f.writeAsStringSync('{$k:true}');
+      expect(zcodeFullRetention(dir.path), 'true');
+      f.renameSync('${dir.path}/elsewhere');
+      Link(f.path).createSync('${dir.path}/elsewhere');
+      expect(zcodeFullRetention(dir.path), 'unknown');
+    },
+    skip: !Platform.isLinux,
+  );
+  test(
     'desktop evidence requires a single executable target and hides paths',
     () {
       final dir = Directory.systemTemp.createTempSync('private home ');

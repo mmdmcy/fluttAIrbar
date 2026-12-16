@@ -133,6 +133,39 @@ String zcodeDesktopVersion(Map<String, String> env) {
   }
 }
 
+// Model I/O is a local diagnostic preference, separate from account training.
+String zcodeFullRetention(String? home) {
+  if (home == null || !p.isAbsolute(home)) return 'unknown';
+  try {
+    var dir = home;
+    for (final part in ['.zcode', 'v2']) {
+      dir = p.join(dir, part);
+      if (FileSystemEntity.typeSync(dir, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return 'unknown';
+      }
+    }
+    final file = File(p.join(dir, 'setting.json'));
+    if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+            FileSystemEntityType.file ||
+        file.lengthSync() > 524288) {
+      return 'unknown';
+    }
+    final raw = file.readAsStringSync();
+    if (RegExp(r'"modelIoFullRetentionEnabled"\s*:').allMatches(raw).length !=
+        1) {
+      return 'unknown';
+    }
+    final data = jsonDecode(raw);
+    final value = data is Map ? data['modelIoFullRetentionEnabled'] : null;
+    return value is bool ? value.toString() : 'unknown';
+  } on FileSystemException {
+    return 'unknown';
+  } on FormatException {
+    return 'unknown';
+  }
+}
+
 Map<String, Object> localPrivacy(Map<String, String> env) {
   final dirs = (env['PATH'] ?? '').split(':').where(p.isAbsolute);
   final tools = {
@@ -156,6 +189,10 @@ Map<String, Object> localPrivacy(Map<String, String> env) {
     'codex': _codexSettings(env),
     if (Platform.isLinux)
       'desktopVersions': {'zcode': zcodeDesktopVersion(env)},
+    if (Platform.isLinux)
+      'desktopSettings': {
+        'zcodeFullRetention': zcodeFullRetention(env['HOME']),
+      },
     'commands': {
       for (final e in tools.entries)
         e.key: dirs.any((dir) => File(p.join(dir, e.value)).existsSync()),

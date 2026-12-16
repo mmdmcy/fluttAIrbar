@@ -14,6 +14,7 @@ Map<String, String> privacyChanges(Map before, Map current) {
   for (final section in [
     'commands',
     'desktopVersions',
+    'desktopSettings',
     'environment',
     'codex',
     'settings',
@@ -21,7 +22,9 @@ Map<String, String> privacyChanges(Map before, Map current) {
   ]) {
     final fields = current[section] as Map?;
     if (fields == null) continue;
-    final old = section == 'desktopVersions' && !before.containsKey(section)
+    final old =
+        (section == 'desktopVersions' || section == 'desktopSettings') &&
+            !before.containsKey(section)
         ? const {}
         : before[section] as Map;
     if (old.keys.any((key) => !fields.containsKey(key))) {
