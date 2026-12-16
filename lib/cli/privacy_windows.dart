@@ -6,7 +6,9 @@ import 'dart:io';
 const windowsProbe = r'''
 $ErrorActionPreference="Stop"
 $names=@("Hermes Agent","ZCode","zcode-runtime-host","Kimi","DeepSeek Harness","Claude", "kimi-webbridge", "zed", "Cursor", "Code", "ChatGPT", "Ollama", "codex", "claude-code", "opencode", "dsh", "Gemini", "GeminiAppLauncher", "GeminiCrashpadHandler")
-$apps=Get-Process -Name $names -ErrorAction SilentlyContinue
+$all=@(Get-Process -ErrorAction Stop)
+if(!$all.Count -or $PID -notin $all.Id){throw "Incomplete process snapshot"}
+$apps=@($all|Where-Object ProcessName -in $names)
 $tcp=$null
 try {$tcp=@(Get-NetTCPConnection -ErrorAction Stop)} catch {}
 $r=[ordered]@{}
@@ -255,7 +257,7 @@ Map<String, Object> parseWindowsPrivacy(String raw) {
   }
   return {
     'scope':
-        'Windows desktop processes, user environment and selected Hermes, Zed, Gemini and DeepSeek settings. Profile flags cannot prove runtime routing or account consent. Child backends excluded. DNS cache matches are hints only.',
+        'One Windows snapshot of named processes only. TCP counts can miss other children, short connections and UDP. Zero cannot establish inactivity. DNS matches are hints. Environment flags cover persisted user values only. Selected profile settings cannot verify account consent or runtime routing.',
     'apps': apps,
     'settings': flags,
   };

@@ -54,6 +54,17 @@ void main() {
       raw.remove(key);
     }
   });
+  test('failed enumeration cannot silently report every app absent', () {
+    expect(windowsProbe, contains(r'Get-Process -ErrorAction Stop'));
+    expect(windowsProbe, contains(r'$PID -notin $all.Id'));
+    final raw = fixture();
+    final parsed = parseWindowsPrivacy(jsonEncode(raw));
+    expect(parsed['scope'], contains('Zero cannot establish inactivity'));
+    final apps = parsed['apps'] as Map;
+    expect(apps['ZCode']['nonLoopbackTcp'], isNull);
+    raw['ZCode'] = ['unknown', -1, 0, 0, ''];
+    expect(() => parseWindowsPrivacy(jsonEncode(raw)), throwsFormatException);
+  });
   test('ZCode and its runtime have independent, filtered signals', () {
     final raw = fixture();
     raw['ZCode'] = ['4.2.1', 4, 0, 0, ''];
