@@ -7,6 +7,8 @@ void main() {
     for (final name in [
       'Hermes Agent',
       'Kimi',
+      'ZCode',
+      'zcode-runtime-host',
       'DeepSeek Harness',
       'Claude',
       'kimi-webbridge',
@@ -51,6 +53,16 @@ void main() {
       expect(settings, throwsFormatException);
       raw.remove(key);
     }
+  });
+  test('ZCode and its runtime have independent, filtered signals', () {
+    final raw = fixture();
+    raw['ZCode'] = ['4.2.1', 4, 0, 0, ''];
+    raw['zcode-runtime-host'] = ['unknown', 2, 1, 0, 'z.ai'];
+    final apps = parseWindowsPrivacy(jsonEncode(raw))['apps'] as Map;
+    expect(apps['ZCode']['nonLoopbackTcp'], 0);
+    expect(apps['zcode-runtime-host']['nonLoopbackTcp'], 1);
+    raw['zcode-runtime-host'] = ['unknown', 2, 1, 0, 'z.ai.example'];
+    expect(() => parseWindowsPrivacy(jsonEncode(raw)), throwsFormatException);
   });
   test('Gemini desktop and helpers keep independent traffic counts', () {
     final raw = fixture();

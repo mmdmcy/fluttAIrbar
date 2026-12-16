@@ -5,12 +5,12 @@ import 'dart:io';
 // text from another device, even when the transport reports an error.
 const windowsProbe = r'''
 $ErrorActionPreference="Stop"
-$names=@("Hermes Agent","Kimi","DeepSeek Harness","Claude", "kimi-webbridge", "zed", "Cursor", "Code", "ChatGPT", "Ollama", "codex", "claude-code", "opencode", "dsh", "Gemini", "GeminiAppLauncher", "GeminiCrashpadHandler")
+$names=@("Hermes Agent","ZCode","zcode-runtime-host","Kimi","DeepSeek Harness","Claude", "kimi-webbridge", "zed", "Cursor", "Code", "ChatGPT", "Ollama", "codex", "claude-code", "opencode", "dsh", "Gemini", "GeminiAppLauncher", "GeminiCrashpadHandler")
 $apps=Get-Process -Name $names -ErrorAction SilentlyContinue
 $tcp=$null
 try {$tcp=@(Get-NetTCPConnection -ErrorAction Stop)} catch {}
 $r=[ordered]@{}
-$domains=@("deepseek.com","deepseeksvc.com","kimi.com","kimi.ai","moonshot.ai","nousresearch.com","openai.com","chatgpt.com","openrouter.ai","posthog.com","sentry.io","anthropic.com", "claude.ai", "claude.com", "zed.dev", "cursor.com", "cursor.sh", "ollama.com","gemini.google.com","googleapis.com","gstatic.com")
+$domains=@("deepseek.com","deepseeksvc.com","kimi.com","kimi.ai","z.ai","moonshot.ai","nousresearch.com","openai.com","chatgpt.com","openrouter.ai","posthog.com","sentry.io","anthropic.com", "claude.ai", "claude.com", "zed.dev", "cursor.com", "cursor.sh", "ollama.com","gemini.google.com","googleapis.com","gstatic.com")
 $cache=$null
 try {$cache=@(Get-DnsClientCache -ErrorAction Stop)} catch {}
 foreach($name in $names){
@@ -140,6 +140,7 @@ Map<String, Object> parseWindowsPrivacy(String raw) {
     'deepseeksvc.com',
     'kimi.com',
     'kimi.ai',
+    'z.ai',
     'moonshot.ai',
     'nousresearch.com',
     'openai.com',
@@ -161,6 +162,8 @@ Map<String, Object> parseWindowsPrivacy(String raw) {
   for (final name in [
     'Hermes Agent',
     'Kimi',
+    'ZCode',
+    'zcode-runtime-host',
     'DeepSeek Harness',
     'Claude',
     'kimi-webbridge',

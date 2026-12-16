@@ -63,6 +63,8 @@ void main() {
         for (final app in [
           'Claude',
           'kimi-webbridge',
+          'ZCode',
+          'zcode-runtime-host',
           'zed',
           'Cursor',
           'Code',
