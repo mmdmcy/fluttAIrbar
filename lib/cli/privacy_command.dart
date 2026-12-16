@@ -195,18 +195,20 @@ Future<int> runPrivacyCommand(
     if (json) {
       out.writeln(jsonEncode(report));
     } else {
+      final lines = StringBuffer();
       for (final entry in report.entries) {
         if (entry.key == 'schema') continue;
         final v = entry.value;
         if (v is Map) {
-          out.writeln(entry.key);
+          lines.writeln(entry.key);
           for (final field in v.entries) {
-            out.writeln('  ${field.key}  ${field.value}');
+            lines.writeln('  ${field.key}  ${field.value}');
           }
         } else {
-          out.writeln(v);
+          lines.writeln(v);
         }
       }
+      out.write(lines.toString());
     }
     return 0;
   } catch (_) {
