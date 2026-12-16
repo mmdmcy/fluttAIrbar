@@ -17,13 +17,22 @@ Windows matches process names including Claude, Zed, Hermes Agent,
 Kimi, its web bridge and DeepSeek Harness. A name match cannot
 authenticate the binary or distinguish every CLI from its desktop app.
 It reads process counts, file versions, TCP counts, user environment
-flags and two shared-metrics fields in the default Hermes config.
+flags, Zed telemetry switches and the default Hermes provider and shared
+metrics when recognizable. Codex reports allowlisted user-level provider,
+sandbox and approval settings. Profile overrides, alternative endpoints,
+launch flags and fallback routes can differ. These fields cannot identify
+the actual recipient or effective access of a running session.
 A DNS hint is a cached address match against a fixed domain list.
 Shared addresses can match unrelated services. An empty list can also
 mean the cache was unavailable. No lookup is sent. Neither a connection
 nor a cache match establishes what was sent. A zero count can miss
 short connections, subprocesses, proxies or UDP.
 
+Use `--compare FILE.json` with an earlier single-device JSON report from
+the same machine. The caller selects the matching device. The report
+omits machine identifiers. The comparison tracks settings, command
+presence, Windows app starts and stops, visible version changes and
+listener counts. It excludes transient connection counts and DNS hints.
 Compare idle and synthetic-task snapshots after each update. Keep snapshots
 private. Check the inference provider, account controls, retention and plugins
 separately. An unset flag means the auditor did not find an explicit setting.

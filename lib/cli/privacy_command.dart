@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../agents/toml_lite.dart';
 import '../services/harness_catalog.dart';
+import 'privacy_changes.dart';
 import 'privacy_windows.dart';
 
 const _switches = [
@@ -51,7 +52,18 @@ String privacyValue(Object? v) => v == null
 
 Map<String, String> codexSignals(String text) {
   final config = parseToml(text);
+  const known = {
+    'model_provider': {'openai', 'ollama', 'lmstudio', 'azure'},
+    'sandbox_mode': {'read-only', 'workspace-write', 'danger-full-access'},
+    'approval_policy': {'untrusted', 'on-failure', 'on-request', 'never'},
+  };
   return {
+    for (final entry in known.entries)
+      entry.key: !config.containsKey(entry.key)
+          ? 'unset'
+          : entry.value.contains(config[entry.key])
+          ? config[entry.key] as String
+          : 'other',
     for (final key in _codex)
       key: switch (config[key.split('.').first]) {
         Map table => privacyValue(table[key.split('.').last]),
@@ -169,13 +181,21 @@ Future<int> runPrivacyCommand(
 }) async {
   final rest = [...args];
   final json = rest.remove('--json');
+  String? baseline;
+  final index = rest.indexOf('--compare');
+  if (index >= 0 &&
+      index + 1 < rest.length &&
+      !rest[index + 1].startsWith('-')) {
+    baseline = rest[index + 1];
+    rest.removeRange(index, index + 2);
+  }
   final remote =
       rest.length == 2 &&
       rest.first == '--windows-device' &&
       RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$').hasMatch(rest.last);
   if (rest.isNotEmpty && !remote) {
     err.writeln(
-      'Usage: fluttairbar-cli privacy [--windows-device NAME] [--json]',
+      'Usage: fluttairbar-cli privacy [--windows-device NAME] [--compare FILE.json] [--json]',
     );
     return 64;
   }
@@ -205,6 +225,19 @@ Future<int> runPrivacyCommand(
       'limits':
           'Snapshot only. No payload, account consent, training or retention verification.',
     };
+    if (baseline != null) {
+      try {
+        report['changes'] = privacyChanges(
+          readPrivacyBaseline(baseline),
+          report,
+        );
+      } catch (_) {
+        err.writeln(
+          'Invalid privacy baseline. Use a single compatible snapshot from the same device.',
+        );
+        return 65;
+      }
+    }
     if (json) {
       out.writeln(jsonEncode(report));
     } else {
@@ -213,7 +246,11 @@ Future<int> runPrivacyCommand(
         if (entry.key == 'schema') continue;
         final v = entry.value;
         if (v is Map) {
-          lines.writeln(entry.key);
+          lines.writeln(
+            entry.key == 'changes' && v.isEmpty
+                ? 'No tracked changes'
+                : entry.key,
+          );
           for (final field in v.entries) {
             lines.writeln('  ${field.key}  ${field.value}');
           }

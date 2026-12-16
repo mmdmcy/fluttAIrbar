@@ -44,6 +44,9 @@ foreach($k in @("DO_NOT_TRACK","DSH_TELEMETRY_DISABLED","DSH_TELEMETRY_MODE","KI
 }
 $r["sharedMetrics"]="unknown"
 $r["sendMetrics"]="unknown"
+$r["hermesProvider"]="unknown"
+$r["zedMetrics"]="unknown"
+$r["zedDiagnostics"]="unknown"
 $f=Join-Path $env:LOCALAPPDATA "hermes\config.yaml"
 if(Test-Path -LiteralPath $f -PathType Leaf){
   $file=Get-Item -LiteralPath $f
@@ -52,14 +55,34 @@ if(Test-Path -LiteralPath $f -PathType Leaf){
     $shared=$false
     $enabled=@()
     $send=@()
+    $model=$false
+    $modelCount=0
+    $providers=@()
     foreach($line in (Get-Content -LiteralPath $f)){
-      if($line -match "^\S"){$telemetry=$line -cmatch "^telemetry:\s*$";$shared=$false}
+      if($line -match "^\S"){$telemetry=$line -cmatch "^telemetry:\s*$";$model=$line -cmatch "^model:\s*$";if($model){$modelCount++};$shared=$false}
+      if($model -and $line -cmatch "^  provider:\s*([a-z0-9_-]+)\s*$"){$providers+=$Matches[1]}
       if($line -match "^  \S"){$shared=$telemetry -and $line -cmatch "^  shared_metrics:\s*$"}
       if($shared -and $line -cmatch "^    enabled:\s*(true|false)\s*$"){$enabled+=$Matches[1]}
       if($shared -and $line -cmatch "^    send:\s*(true|false)\s*$"){$send+=$Matches[1]}
     }
+    if($modelCount -eq 1 -and $providers.Count -eq 1 -and $providers[0] -cin @("openai","anthropic","openrouter","nous","ollama")){$r["hermesProvider"]=$providers[0]}
     if($enabled.Count -eq 1){$r["sharedMetrics"]=$enabled[0]}
     if($send.Count -eq 1){$r["sendMetrics"]=$send[0]}
+  }
+}
+$f=Join-Path $env:APPDATA "Zed\settings.json"
+if(Test-Path -LiteralPath $f -PathType Leaf){
+  $file=Get-Item -LiteralPath $f
+  if($file.Length -lt 524288 -and !($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    try {
+      $content=Get-Content -LiteralPath $f -Raw
+      $z=$content|ConvertFrom-Json -ErrorAction Stop
+      if(([regex]::Matches($content,'"telemetry"\s*:')).Count -eq 1){
+        foreach($key in @("metrics","diagnostics")){
+          if(([regex]::Matches($content,('"'+$key+'"\s*:'))).Count -eq 1 -and $z.telemetry.$key -is [bool]){$r["zed"+$key.Substring(0,1).ToUpper()+$key.Substring(1)]=$z.telemetry.$key.ToString().ToLower()}
+        }
+      }
+    } catch {}
   }
 }
 $r|ConvertTo-Json -Compress
@@ -156,9 +179,24 @@ Map<String, Object> parseWindowsPrivacy(String raw) {
     }
     flags[key] = value as String;
   }
+  for (final key in ['hermesProvider', 'zedMetrics', 'zedDiagnostics']) {
+    final value = data[key] ?? 'unknown';
+    final allowed = key == 'hermesProvider'
+        ? const {
+            'unknown',
+            'openai',
+            'anthropic',
+            'openrouter',
+            'nous',
+            'ollama',
+          }
+        : const {'unknown', 'true', 'false'};
+    if (!allowed.contains(value)) throw const FormatException();
+    flags[key] = value as String;
+  }
   return {
     'scope':
-        'Windows desktop processes, user environment and default Hermes config. Child backends excluded. DNS cache matches are hints only.',
+        'Windows desktop processes, user environment and default Hermes and Zed config. Child backends excluded. DNS cache matches are hints only.',
     'apps': apps,
     'settings': flags,
   };

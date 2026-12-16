@@ -15,7 +15,7 @@ fluttairbar-cli: AI tools on this device, read-only unless you ask.
 
 Usage:
   fluttairbar-cli harnesses [--json] [--only ID,ID] [--update] [--sync-codex-daemon]
-  fluttairbar-cli privacy [--windows-device NAME] [--json]
+  fluttairbar-cli privacy [--windows-device NAME] [--compare FILE.json] [--json]
   fluttairbar-cli codex-project [-n|-y]
   fluttairbar-cli usage [--json]
   fluttairbar-cli skills [settings] [--json]
