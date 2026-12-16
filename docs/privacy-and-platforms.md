@@ -1,9 +1,35 @@
 # Privacy, platforms and future work
 
+## Inspect a device
 
+Run `fluttairbar-cli privacy` locally. Add `--json` for a timestamped
+`fluttairbar.privacy.v1` snapshot. To inspect a managed Windows desktop,
+run `fluttairbar-cli privacy --windows-device NAME` from the machine with
+lmice access. The command starts no agents and sends no model requests.
+
+On Linux, commands indicate files found in PATH. Counts use established
+non-loopback TCP sockets visible to ss under exact process names. A shared
+Python or Node process may hide an agent. The flags describe this shell
+and selected Codex user settings. Other profiles and command overrides
+can differ.
+
+On Windows the check covers Hermes Agent, Kimi and DeepSeek Harness.
+It reads process counts, file versions, TCP counts, user environment
+flags and two shared-metrics fields in the default Hermes config.
+A DNS hint is a cached address match against a fixed domain list.
+Shared addresses can match unrelated services. An empty list can also
+mean the cache was unavailable. No lookup is sent. Neither a connection
+nor a cache match establishes what was sent. A zero count can miss
+short connections, subprocesses, proxies or UDP.
+
+Compare idle and synthetic-task snapshots after each update. Keep snapshots
+private. Check the inference provider, account controls, retention and plugins
+separately. An unset flag means the auditor did not find an explicit setting.
+
+## Other operations
 
 - Tokens stay on your machine; fluttAIrbar does not upload them to any fluttAIrbar server.
-- HTTP calls go to OpenAI / Anthropic / Cursor endpoints only, using your existing session.
+- Usage queries contact the corresponding account provider. Release checks also contact distribution services.
 - The Claude Code session and `~/.claude.json` are never shown or rewritten; only the plan name, usage percentages and reset times leave the credentials reader.
 - Reset credits are redeemed only after **two** confirmation dialogs; each redeem requires an explicit credit id.
 - Harness scanning reads file presence and redacted provider/model hints; credential contents are never shown.

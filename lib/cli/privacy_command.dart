@@ -1,0 +1,218 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import '../agents/toml_lite.dart';
+import '../services/harness_catalog.dart';
+import 'privacy_windows.dart';
+
+const _switches = [
+  'DO_NOT_TRACK',
+  'DSH_TELEMETRY_DISABLED',
+  'DSH_TELEMETRY_MODE',
+  'KIMI_DISABLE_TELEMETRY',
+  'OTEL_SDK_DISABLED',
+  'OPENCODE_DISABLE_AUTOUPDATE',
+  'OPENCODE_DISABLE_MODELS_FETCH',
+  'PI_OFFLINE',
+  'PI_TELEMETRY',
+  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+  'DISABLE_TELEMETRY',
+];
+const _values = {
+  '1',
+  '0',
+  'true',
+  'false',
+  'FEEDBACK_ONLY',
+  'DISABLED',
+  'none',
+  'save-all',
+  'off',
+};
+const _codex = [
+  'analytics.enabled',
+  'feedback.enabled',
+  'otel.metrics_exporter',
+  'otel.exporter',
+  'otel.trace_exporter',
+  'otel.log_user_prompt',
+  'history.persistence',
+];
+
+String privacyValue(Object? v) => v == null
+    ? 'unset'
+    : _values.contains(v.toString())
+    ? v.toString()
+    : 'other';
+
+Map<String, String> codexSignals(String text) {
+  final config = parseToml(text);
+  return {
+    for (final key in _codex)
+      key: switch (config[key.split('.').first]) {
+        Map table => privacyValue(table[key.split('.').last]),
+        _ => 'unset',
+      },
+  };
+}
+
+Map<String, String> _codexSettings(Map<String, String> env) {
+  final home =
+      env['CODEX_HOME'] ??
+      (env['HOME'] == null ? null : p.join(env['HOME']!, '.codex'));
+  if (home == null) return {'status': 'unknown'};
+  if (!p.isAbsolute(home) || FileSystemEntity.isLinkSync(home)) {
+    return {'status': 'unavailable'};
+  }
+  final path = p.join(home, 'config.toml');
+  try {
+    if (FileSystemEntity.typeSync(path, followLinks: false) !=
+            FileSystemEntityType.file ||
+        File(path).lengthSync() > 512 * 1024) {
+      return {'status': 'unavailable'};
+    }
+    return codexSignals(File(path).readAsStringSync());
+  } catch (_) {
+    return {'status': 'unreadable'};
+  }
+}
+
+Map<String, Object> localPrivacy(Map<String, String> env) {
+  final dirs = (env['PATH'] ?? '').split(':').where(p.isAbsolute);
+  final tools = {
+    for (final d in HarnessCatalog.definitions) d.id: d.executable,
+    'hermes': 'hermes',
+    'kimi': 'kimi',
+    'deepseek': 'dsh',
+    'gemini': 'gemini',
+    'aider': 'aider',
+  };
+  return {
+    'scope': 'Local PATH file presence and CLI config flags',
+    'environment': {for (final k in _switches) k: privacyValue(env[k])},
+    'codex': _codexSettings(env),
+    'commands': {
+      for (final e in tools.entries)
+        e.key: dirs.any((dir) => File(p.join(dir, e.value)).existsSync()),
+    },
+  };
+}
+
+// No command lines, addresses, identifiers or process names from ss leave
+// this function. Do not attribute a shared Node or Python runtime to an app.
+Map<String, int> tcpCounts(String rows, Iterable<String> commands) {
+  final counts = {for (final id in commands) id: 0};
+  for (final line in const LineSplitter().convert(rows)) {
+    final fields = line.trim().split(RegExp(r'\s+'));
+    if (fields.length < 5) continue;
+    final peer = fields[3];
+    if (RegExp(r'^(127\.|\[::1\]:|\[::ffff:127\.)').hasMatch(peer)) continue;
+    for (final id in counts.keys) {
+      if (line.contains('("$id",pid=')) counts[id] = counts[id]! + 1;
+    }
+  }
+  return counts;
+}
+
+Future<Map<String, Object>> _localSnapshot() async {
+  final snapshot = localPrivacy(Platform.environment);
+  if (Platform.isLinux) {
+    snapshot['scope'] =
+        'Local PATH, config and visible established non-loopback TCP by exact process name. Missing attribution is common for scripts.';
+    snapshot['tcpByProcessName'] = 'unknown';
+    try {
+      final r = await Process.run('/usr/bin/ss', [
+        '-Htnp',
+        'state',
+        'established',
+      ]).timeout(const Duration(seconds: 5));
+      if (r.exitCode == 0) {
+        snapshot['tcpByProcessName'] = tcpCounts(r.stdout as String, {
+          ...HarnessCatalog.definitions.map((d) => d.executable),
+          'hermes',
+          'dsh',
+          'kimi',
+          'gemini',
+          'aider',
+          'openclaw',
+        });
+      }
+    } on ProcessException {
+      /* optional on minimal systems */
+    } on TimeoutException {
+      /* keep unknown */
+    }
+  }
+  return snapshot;
+}
+
+Future<int> runPrivacyCommand(
+  List<String> args, {
+  required StringSink out,
+  required StringSink err,
+}) async {
+  final rest = [...args];
+  final json = rest.remove('--json');
+  final remote =
+      rest.length == 2 &&
+      rest.first == '--windows-device' &&
+      RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$').hasMatch(rest.last);
+  if (rest.isNotEmpty && !remote) {
+    err.writeln(
+      'Usage: fluttairbar-cli privacy [--windows-device NAME] [--json]',
+    );
+    return 64;
+  }
+  try {
+    final snapshot = remote || Platform.isWindows
+        ? await windowsPrivacy(remote ? rest.last : null)
+        : await _localSnapshot();
+    final report = {
+      'schema': 'fluttairbar.privacy.v1',
+      'observedAt': DateTime.now().toUtc().toIso8601String(),
+      ...snapshot,
+      'review': remote || Platform.isWindows
+          ? {
+              'Hermes':
+                  'Check inference routing and provider retention separately from shared metrics.',
+              'DeepSeek Harness':
+                  'Check session-log upload, feedback and product analytics independently.',
+              'Kimi':
+                  'Verify desktop data-use terms and workspace permissions. CLI switches may not apply.',
+            }
+          : {
+              'Codex':
+                  'Check account training settings separately from analytics and the active sandbox.',
+              'Other tools':
+                  'PATH presence does not establish use. Check provider and plugin settings.',
+            },
+      'limits':
+          'Snapshot only. No payload, account consent, training or retention verification.',
+    };
+    if (json) {
+      out.writeln(jsonEncode(report));
+    } else {
+      for (final entry in report.entries) {
+        if (entry.key == 'schema') continue;
+        final v = entry.value;
+        if (v is Map) {
+          out.writeln(entry.key);
+          for (final field in v.entries) {
+            out.writeln('  ${field.key}  ${field.value}');
+          }
+        } else {
+          out.writeln(v);
+        }
+      }
+    }
+    return 0;
+  } catch (_) {
+    err.writeln(
+      'Privacy snapshot unavailable. Check access and the target platform.',
+    );
+    return 1;
+  }
+}

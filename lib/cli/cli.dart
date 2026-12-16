@@ -4,6 +4,7 @@ import '../services/harness_catalog.dart';
 import 'agents_command.dart';
 import 'codex_project_command.dart';
 import 'harnesses_command.dart';
+import 'privacy_command.dart';
 import 'usage_command.dart';
 import 'version.dart';
 
@@ -14,6 +15,7 @@ fluttairbar-cli: AI tools on this device, read-only unless you ask.
 
 Usage:
   fluttairbar-cli harnesses [--json] [--only ID,ID] [--update] [--sync-codex-daemon]
+  fluttairbar-cli privacy [--windows-device NAME] [--json]
   fluttairbar-cli codex-project [-n|-y]
   fluttairbar-cli usage [--json]
   fluttairbar-cli skills [settings] [--json]
@@ -36,6 +38,8 @@ Commands:
              changed without a flag. --update installs verified releases
              (npm and GitHub releases must be 14 days old); --sync-codex-daemon
              syncs Codex to its self-updating background daemon.
+  privacy    Inspect local command paths and privacy flags. On Windows,
+             snapshot desktop apps and TCP counts. --windows-device uses lmice.
   codex-project  Preview or install a Linux profile for codex -p project.
              Start it inside a project. No approvals or shell network access.
   usage      Codex, Claude and Cursor usage windows from the sessions already
@@ -138,6 +142,8 @@ Future<int> runCli(
     return 0;
   }
   switch (command) {
+    case 'privacy':
+      return runPrivacyCommand(rest, out: output, err: errors);
     case 'codex-project':
       return runCodexProjectCommand(rest, out: output, err: errors);
     case 'harnesses':
