@@ -13,7 +13,7 @@ Python or Node process may hide an agent. The flags describe this shell
 and selected Codex user settings. Other profiles and command overrides
 can differ.
 
-Windows matches process names including Claude, Zed, Hermes Agent,
+Windows matches process names including Gemini, its launcher and crash handler, Claude, Zed, Hermes Agent,
 Kimi, its web bridge and DeepSeek Harness. A name match cannot
 authenticate the binary or distinguish every CLI from its desktop app.
 It reads process counts, file versions, TCP counts, user environment

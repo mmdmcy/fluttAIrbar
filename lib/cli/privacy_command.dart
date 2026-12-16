@@ -209,6 +209,8 @@ Future<int> runPrivacyCommand(
       ...snapshot,
       'review': remote || Platform.isWindows
           ? {
+              'Gemini':
+                  'Check Gemini History and model training on the signed-in account. Crash handler presence does not establish a report.',
               'Hermes':
                   'Check inference routing and provider retention separately from shared metrics.',
               'DeepSeek Harness':

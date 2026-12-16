@@ -19,6 +19,9 @@ void main() {
       'claude-code',
       'opencode',
       'dsh',
+      'Gemini',
+      'GeminiAppLauncher',
+      'GeminiCrashpadHandler',
     ])
       name: ['unknown', 0, -1, -1, ''],
     for (final key in [
@@ -35,6 +38,15 @@ void main() {
     ])
       key: 'unknown',
   };
+  test('Gemini desktop and helpers keep independent traffic counts', () {
+    final raw = fixture();
+    raw['Gemini'] = ['1.27.4', 6, 2, 0, 'gemini.google.com'];
+    raw['GeminiCrashpadHandler'] = ['1.0.0.0', 1, 0, 0, ''];
+    final apps = parseWindowsPrivacy(jsonEncode(raw))['apps'] as Map;
+    expect(apps['Gemini']['nonLoopbackTcp'], 2);
+    expect(apps['GeminiCrashpadHandler']['nonLoopbackTcp'], 0);
+    expect(apps.containsKey('GeminiAppLauncher'), true);
+  });
   test('old probes default new settings to unknown', () {
     final settings =
         parseWindowsPrivacy(jsonEncode(fixture()))['settings'] as Map;

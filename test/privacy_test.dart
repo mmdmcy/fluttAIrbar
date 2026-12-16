@@ -72,6 +72,9 @@ void main() {
           'claude-code',
           'opencode',
           'dsh',
+          'Gemini',
+          'GeminiAppLauncher',
+          'GeminiCrashpadHandler',
         ])
           app: row,
         for (final name in [
