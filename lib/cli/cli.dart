@@ -4,6 +4,7 @@ import '../services/harness_catalog.dart';
 import 'agents_command.dart';
 import 'codex_project_command.dart';
 import 'harnesses_command.dart';
+import 'isolation_command.dart';
 import 'privacy_command.dart';
 import 'usage_command.dart';
 import 'version.dart';
@@ -16,6 +17,7 @@ fluttairbar-cli: AI tools on this device, read-only unless you ask.
 Usage:
   fluttairbar-cli harnesses [--json] [--only ID,ID] [--update] [--sync-codex-daemon]
   fluttairbar-cli privacy [--windows-device NAME] [--compare FILE.json] [--json]
+  fluttairbar-cli isolation [--windows-device NAME] [-n|-y] [--json]
   fluttairbar-cli codex-project [-n|-y]
   fluttairbar-cli usage [--json]
   fluttairbar-cli skills [settings] [--json]
@@ -38,6 +40,8 @@ Commands:
              changed without a flag. --update installs verified releases
              (npm and GitHub releases must be 14 days old); --sync-codex-daemon
              syncs Codex to its self-updating background daemon.
+  isolation  Test synthetic file boundaries offline. Preview unless -y.
+             Linux runs Hermes with a mock model. Windows checks a ZCode CLI launch.
   privacy    Inspect local command paths and privacy flags. On Windows,
              snapshot desktop apps and TCP counts. --windows-device uses lmice.
   codex-project  Preview or install a Linux profile for codex -p project.
@@ -142,6 +146,8 @@ Future<int> runCli(
     return 0;
   }
   switch (command) {
+    case 'isolation':
+      return runIsolationCommand(rest, out: output, err: errors);
     case 'privacy':
       return runPrivacyCommand(rest, out: output, err: errors);
     case 'codex-project':
