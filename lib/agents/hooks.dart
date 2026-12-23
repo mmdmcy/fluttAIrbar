@@ -292,10 +292,99 @@ String? hooksShapeProblem(Object? hooks) {
   return null;
 }
 
+/// What is wrong with an agent's hook settings JSON for [format], or null when
+/// it can be read and updated safely.
+String? hooksShapeProblemFor(
+  Map<String, Object?> settings, {
+  String format = '',
+}) {
+  if (format == 'antigravity') {
+    for (final blockEntry in settings.entries) {
+      final block = blockEntry.value;
+      if (block is! Map) {
+        return '${blockEntry.key} is not an object';
+      }
+      for (final field in block.entries) {
+        if (field.key == 'enabled') {
+          if (field.value is! bool) {
+            return '${blockEntry.key}.enabled is not a boolean';
+          }
+          continue;
+        }
+        final items = field.value;
+        if (items is! List) {
+          return '${blockEntry.key}.${field.key} is not a list';
+        }
+        for (final item in items) {
+          if (item is! Map) {
+            return '${blockEntry.key}.${field.key} has an entry that is not an object';
+          }
+          if (item.containsKey('hooks')) {
+            final nested = item['hooks'];
+            if (nested is! List || nested.any((h) => h is! Map)) {
+              return '${blockEntry.key}.${field.key} has a malformed hooks list';
+            }
+          } else if (item['command'] is! String && item['type'] is! String) {
+            return '${blockEntry.key}.${field.key} has an entry without a command or hooks list';
+          }
+        }
+      }
+    }
+    return null;
+  }
+  return hooksShapeProblem(settings['hooks']);
+}
+
+bool _isAgyToolEvent(String event) =>
+    event == 'PreToolUse' || event == 'PostToolUse';
+
 /// Every hook in an agent's settings, in order.
-List<FoundHook> foundHooks(Map<String, Object?> settings) {
+List<FoundHook> foundHooks(
+  Map<String, Object?> settings, {
+  String format = '',
+}) {
+  if (hooksShapeProblemFor(settings, format: format) != null) return [];
+  if (format == 'antigravity') {
+    final found = <FoundHook>[];
+    for (final blockEntry in settings.entries) {
+      final block = blockEntry.value as Map;
+      if (block['enabled'] == false) continue;
+      for (final eventEntry in block.entries) {
+        if (eventEntry.key == 'enabled') continue;
+        for (final item in eventEntry.value as List) {
+          final map = item as Map;
+          if (map.containsKey('hooks')) {
+            final matcher = _matcher(map['matcher']);
+            for (final hook in map['hooks'] as List) {
+              final hm = hook as Map;
+              found.add(
+                FoundHook(
+                  '${eventEntry.key}',
+                  matcher,
+                  hm['type'] is String ? hm['type'] as String : 'command',
+                  hm['command'] is String ? hm['command'] as String : '',
+                  hm['timeout'],
+                ),
+              );
+            }
+          } else {
+            found.add(
+              FoundHook(
+                '${eventEntry.key}',
+                '',
+                map['type'] is String ? map['type'] as String : 'command',
+                map['command'] is String ? map['command'] as String : '',
+                map['timeout'],
+              ),
+            );
+          }
+        }
+      }
+    }
+    return found;
+  }
   final hooks = settings['hooks'];
-  if (hooks is! Map || hooksShapeProblem(hooks) != null) return [];
+  if (hooks is! Map) return [];
   return [
     for (final entry in hooks.entries)
       for (final group in entry.value as List)
@@ -335,9 +424,55 @@ Map<String, Object?> _copy(Map<String, Object?> settings) =>
 /// or an event left empty by that goes too; nothing else changes.
 Map<String, Object?> withoutHook(
   Map<String, Object?> settings,
-  String command,
-) {
+  String command, {
+  String format = '',
+}) {
   final copy = _copy(settings);
+  bool matchesCmd(Object? h) =>
+      h is Map &&
+      ((h['type'] ?? 'command') == 'command') &&
+      h['command'] == command;
+  if (format == 'antigravity') {
+    for (final blockName in copy.keys.toList()) {
+      final block = copy[blockName] as Map<String, Object?>;
+      if (block['enabled'] == false) continue;
+      var blockChanged = false;
+      for (final event in block.keys.toList()) {
+        if (event == 'enabled') continue;
+        final items = block[event] as List;
+        final kept = <Object?>[];
+        var eventChanged = false;
+        for (final item in items) {
+          final map = item as Map<String, Object?>;
+          if (map.containsKey('hooks')) {
+            final entries = map['hooks'] as List;
+            final left = entries.where((h) => !matchesCmd(h)).toList();
+            if (left.length == entries.length) {
+              kept.add(map);
+              continue;
+            }
+            eventChanged = true;
+            if (left.isNotEmpty) kept.add({...map, 'hooks': left});
+          } else if (matchesCmd(map)) {
+            eventChanged = true;
+          } else {
+            kept.add(map);
+          }
+        }
+        if (!eventChanged) continue;
+        blockChanged = true;
+        if (kept.isEmpty) {
+          block.remove(event);
+        } else {
+          block[event] = kept;
+        }
+      }
+      if (blockChanged && !block.keys.any((k) => k != 'enabled')) {
+        copy.remove(blockName);
+      }
+    }
+    return copy;
+  }
   final hooks = copy['hooks'];
   if (hooks is! Map<String, Object?>) return copy;
   for (final event in hooks.keys.toList()) {
@@ -372,20 +507,37 @@ Map<String, Object?> withoutHook(
 }
 
 /// The settings with [hook] added as a matcher group of its own at the end
-/// of its event.
-Map<String, Object?> withHook(Map<String, Object?> settings, HookDef hook) {
+/// of its event (or under its named block for Antigravity).
+Map<String, Object?> withHook(
+  Map<String, Object?> settings,
+  HookDef hook, {
+  String format = '',
+}) {
   final copy = _copy(settings);
+  final handler = <String, Object?>{
+    'type': 'command',
+    'command': hook.command,
+    if (hook.timeout != null) 'timeout': hook.timeout,
+  };
+  if (format == 'antigravity') {
+    final block =
+        (copy[hook.name] ??= <String, Object?>{}) as Map<String, Object?>;
+    final list = (block[hook.event] ??= <Object?>[]) as List;
+    if (_isAgyToolEvent(hook.event) || hook.matcher.isNotEmpty) {
+      list.add({
+        if (hook.matcher.isNotEmpty) 'matcher': hook.matcher,
+        'hooks': [handler],
+      });
+    } else {
+      list.add(handler);
+    }
+    return copy;
+  }
   final hooks = (copy['hooks'] ??= <String, Object?>{}) as Map<String, Object?>;
   final groups = (hooks[hook.event] ??= <Object?>[]) as List;
   groups.add({
     if (hook.matcher.isNotEmpty) 'matcher': hook.matcher,
-    'hooks': [
-      {
-        'type': 'command',
-        'command': hook.command,
-        if (hook.timeout != null) 'timeout': hook.timeout,
-      },
-    ],
+    'hooks': [handler],
   });
   return copy;
 }
@@ -444,7 +596,7 @@ List<AgentHooks> readAgents(Local local, List<AgentDef> table) {
         continue;
       }
       entry.settings = parsed;
-      final problem = hooksShapeProblem(parsed['hooks']);
+      final problem = hooksShapeProblemFor(parsed, format: def.hooksFormat);
       if (problem != null) entry.error = '${def.hooks}: $problem';
     } on FormatException catch (error) {
       entry.error = '${def.hooks} is not valid JSON (${error.message})';
@@ -479,7 +631,10 @@ class HooksProbe {
     if (!entry.hasHooks) return 'no hooks';
     if (!entry.present) return 'not here';
     if (entry.error.isNotEmpty) return 'unreadable';
-    final state = hookState(hook, foundHooks(entry.settings));
+    final state = hookState(
+      hook,
+      foundHooks(entry.settings, format: entry.agent.hooksFormat),
+    );
     final trust = entry.trust;
     if (state == 'installed' && trust != null && trust[hook.command] != true) {
       return 'untrusted';
@@ -498,7 +653,10 @@ Future<void> readHookTrust(Local local, HooksProbe probe) async {
         !entry.hasHooks ||
         entry.agent.hookTrust.isEmpty ||
         entry.error.isNotEmpty ||
-        !foundHooks(entry.settings).any((h) => commands.contains(h.command))) {
+        !foundHooks(
+          entry.settings,
+          format: entry.agent.hooksFormat,
+        ).any((h) => commands.contains(h.command))) {
       continue;
     }
     try {
@@ -541,6 +699,7 @@ Map<String, Object?> hooksReport(HooksProbe probe, {String settings = ''}) {
         'found': [
           for (final found in foundHooks(
             probe.agentOf(hook)?.settings ?? const {},
+            format: probe.agentOf(hook)?.agent.hooksFormat ?? '',
           ))
             if (found.type == 'command' && found.command == hook.command)
               {
@@ -553,7 +712,10 @@ Map<String, Object?> hooksReport(HooksProbe probe, {String settings = ''}) {
   ];
   final others = [
     for (final entry in here)
-      for (final found in foundHooks(entry.settings))
+      for (final found in foundHooks(
+        entry.settings,
+        format: entry.agent.hooksFormat,
+      ))
         if (!known.contains(found.command))
           {
             'agent': entry.agent.id,
@@ -779,15 +941,20 @@ Map<String, Object?> runHooksPlan(
       );
     }
     var next = entry.settings;
+    final format = entry.agent.hooksFormat;
     for (final step in steps) {
       next = switch (step.action) {
-        'add' => withHook(next, step.hook),
-        'replace' => withHook(withoutHook(next, step.hook.command), step.hook),
-        _ => withoutHook(next, step.hook.command),
+        'add' => withHook(next, step.hook, format: format),
+        'replace' => withHook(
+          withoutHook(next, step.hook.command, format: format),
+          step.hook,
+          format: format,
+        ),
+        _ => withoutHook(next, step.hook.command, format: format),
       };
     }
     final text = '${const JsonEncoder.withIndent('  ').convert(next)}\n';
-    final problem = _checkResult(entry.settings, text, steps);
+    final problem = _checkResult(entry.settings, text, steps, format: format);
     if (problem != null) {
       throw HooksError(
         '$shown: refused, the result would be wrong ($problem); nothing changed',
@@ -872,8 +1039,9 @@ Future<Map<String, Object?>> trustAfterPlan(
 String? _checkResult(
   Map<String, Object?> before,
   String text,
-  List<HookStep> steps,
-) {
+  List<HookStep> steps, {
+  String format = '',
+}) {
   final Object? after;
   try {
     after = jsonDecode(text);
@@ -881,12 +1049,16 @@ String? _checkResult(
     return 'not valid JSON';
   }
   if (after is! Map<String, Object?>) return 'not a JSON object';
-  String rest(Map<String, Object?> map) =>
-      jsonEncode({...map}..remove('hooks'));
-  if (rest(after) != rest(before)) return 'a setting other than hooks changed';
-  final problem = hooksShapeProblem(after['hooks']);
+  if (format != 'antigravity') {
+    String rest(Map<String, Object?> map) =>
+        jsonEncode({...map}..remove('hooks'));
+    if (rest(after) != rest(before)) {
+      return 'a setting other than hooks changed';
+    }
+  }
+  final problem = hooksShapeProblemFor(after, format: format);
   if (problem != null) return problem;
-  final found = foundHooks(after);
+  final found = foundHooks(after, format: format);
   for (final step in steps) {
     final state = hookState(step.hook, found);
     if (step.action == 'remove' ? state != 'missing' : state != 'installed') {
@@ -895,7 +1067,7 @@ String? _checkResult(
   }
   // Hooks of other commands stay as they were.
   final mine = steps.map((step) => step.hook.command).toSet();
-  String others(Map<String, Object?> map) => foundHooks(map)
+  String others(Map<String, Object?> map) => foundHooks(map, format: format)
       .where((h) => !mine.contains(h.command))
       .map((h) => '${h.event}|${h.matcher}|${h.type}|${h.command}|${h.timeout}')
       .join('\n');

@@ -1180,6 +1180,136 @@ for line in sys.stdin:
       expect((done['files'] as List).cast<Map>().single['backup'], isNull);
       expect(current().keys, ['hooks']);
     });
+
+    test('antigravity hooks.json supports read, install, replace, remove, and refuses bad shapes', () async {
+      Directory('${root.path}/.gemini/config').createSync(recursive: true);
+      final agyHooks = File('${root.path}/.gemini/config/hooks.json')
+        ..writeAsStringSync(
+          '${const JsonEncoder.withIndent('  ').convert({
+            'other-guard': {
+              'PreToolUse': [
+                {
+                  'matcher': 'run_command',
+                  'hooks': [
+                    {'command': 'sh ~/other.sh'},
+                  ],
+                },
+              ],
+            },
+            'disabled-guard': {
+              'enabled': false,
+              'Stop': [
+                {'command': 'sh ~/hooks/agy-stop.sh'},
+              ],
+            },
+          })}\n',
+        );
+      File('${root.path}/hooks/hooks.toml').writeAsStringSync('''
+[[hook]]
+name = "agy-stop"
+agent = "agy"
+event = "Stop"
+command = "sh {dir}/agy-stop.sh"
+timeout = 10
+description = "Antigravity Stop guard"
+
+[[hook]]
+name = "agy-pre"
+agent = "agy"
+event = "PreToolUse"
+matcher = "run_command"
+command = "sh {dir}/agy-pre.sh"
+timeout = 5
+description = "Antigravity PreToolUse guard"
+''');
+
+      // Disabled block is ignored, so agy-stop is missing; other-guard is seen in others.
+      final (sCode, status) = await cli([]);
+      expect(sCode, 0);
+      final hRows = (status['hooks'] as List).cast<Map>();
+      expect(hRows.firstWhere((r) => r['name'] == 'agy-stop')['state'], 'missing');
+      final agyOther = (status['others'] as List)
+          .cast<Map>()
+          .where((o) => o['agent'] == 'agy')
+          .single;
+      expect(agyOther['event'], 'PreToolUse');
+      expect(agyOther['matcher'], 'run_command');
+      expect(agyOther['command'], 'sh ~/other.sh');
+
+      // Install both hooks cleanly; other-guard and disabled-guard stay untouched.
+      final (iCode, installed) = await cli(['install', 'agy-stop', 'agy-pre', '-y']);
+      expect(iCode, 0);
+      expect(installed['added'], 2);
+      final after = jsonDecode(agyHooks.readAsStringSync()) as Map<String, Object?>;
+      expect(after.containsKey('other-guard'), true);
+      expect(after.containsKey('disabled-guard'), true);
+      expect((after['agy-stop'] as Map)['Stop'], [
+        {'type': 'command', 'command': 'sh ~/hooks/agy-stop.sh', 'timeout': 10},
+      ]);
+      expect((after['agy-pre'] as Map)['PreToolUse'], [
+        {
+          'matcher': 'run_command',
+          'hooks': [
+            {'type': 'command', 'command': 'sh ~/hooks/agy-pre.sh', 'timeout': 5},
+          ],
+        },
+      ]);
+      expect(
+        Directory('${root.path}/.gemini/config')
+            .listSync()
+            .where((e) => e.path.contains('hooks.json.bak-'))
+            .length,
+        1,
+      );
+
+      // Replace agy-pre when timeout drifts.
+      File('${root.path}/hooks/hooks.toml').writeAsStringSync('''
+[[hook]]
+name = "agy-stop"
+agent = "agy"
+event = "Stop"
+command = "sh {dir}/agy-stop.sh"
+timeout = 10
+description = "Antigravity Stop guard"
+
+[[hook]]
+name = "agy-pre"
+agent = "agy"
+event = "PreToolUse"
+matcher = "run_command"
+command = "sh {dir}/agy-pre.sh"
+timeout = 15
+description = "Antigravity PreToolUse guard"
+''');
+      final (repCode, replaced) = await cli(['install', 'agy-pre', '--replace', '-y']);
+      expect(repCode, 0);
+      expect(replaced['replaced'], 1);
+      final afterRep = jsonDecode(agyHooks.readAsStringSync()) as Map<String, Object?>;
+      expect(
+        (((afterRep['agy-pre'] as Map)['PreToolUse'] as List).single as Map)['hooks'],
+        [
+          {'type': 'command', 'command': 'sh ~/hooks/agy-pre.sh', 'timeout': 15},
+        ],
+      );
+
+      // Remove agy-stop; empty block pruned while other-guard & agy-pre remain.
+      final (rCode, removed) = await cli(['remove', 'agy-stop', '-y']);
+      expect(rCode, 0);
+      expect(removed['removed'], 1);
+      final afterRm = jsonDecode(agyHooks.readAsStringSync()) as Map<String, Object?>;
+      expect(afterRm.containsKey('agy-stop'), false);
+      expect(afterRm.containsKey('agy-pre'), true);
+      expect(afterRm.containsKey('other-guard'), true);
+      expect(afterRm.containsKey('disabled-guard'), true);
+
+      // Malformed Antigravity hooks.json is refused untouched.
+      agyHooks.writeAsStringSync('{"bad": {"Stop": "not-a-list"}}\n');
+      final (bCode, badPlan) = await cli(['install', 'agy-stop', '-y']);
+      expect(bCode, 0);
+      expect(badPlan['steps'], isEmpty);
+      expect(badPlan['refused'], [contains('bad.Stop is not a list')]);
+      expect(agyHooks.readAsStringSync(), '{"bad": {"Stop": "not-a-list"}}\n');
+    });
   });
 
   group('quiz', () {

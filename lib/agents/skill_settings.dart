@@ -22,6 +22,7 @@ class AgentDef {
     this.loaded = '',
     this.ask = const [],
     this.hooks = '',
+    this.hooksFormat = '',
     this.hookTrust = const [],
   });
 
@@ -55,9 +56,14 @@ class AgentDef {
   final List<String> ask;
 
   /// Its hook settings (home-relative): a JSON file with a `hooks` object in
-  /// Claude Code's shape. Empty: the agent has no hooks (`fluttairbar-cli
-  /// hooks` says so and never guesses one).
+  /// Claude Code's shape, or Antigravity's native `hooks.json` when
+  /// [hooksFormat] is `'antigravity'`. Empty: the agent has no hooks
+  /// (`fluttairbar-cli hooks` says so and never guesses one).
   final String hooks;
+
+  /// Hook file format: `''` / `'claude'` (default: `{ "hooks": { EVENT: [...] } }`)
+  /// or `'antigravity'` (top-level named blocks `{ NAME: { enabled?, EVENT: [...] } }`).
+  final String hooksFormat;
 
   /// The agent's app server, for an agent that runs a hook only once it is
   /// trusted (hook_trust.dart): `fluttairbar-cli hooks` reads each hook's
@@ -77,6 +83,7 @@ class AgentDef {
       loaded: tomlText(table['loaded'], 'agent $id loaded'),
       ask: tomlStrings(table['ask'], 'agent $id ask'),
       hooks: tomlText(table['hooks'], 'agent $id hooks'),
+      hooksFormat: tomlText(table['hooks_format'], 'agent $id hooks_format'),
       hookTrust: tomlStrings(table['hook_trust'], 'agent $id hook_trust'),
     );
   }
@@ -92,6 +99,7 @@ class AgentDef {
     if (ask.isNotEmpty) tomlLine('ask', ask),
     if (loaded.isNotEmpty) tomlLine('loaded', loaded),
     if (hooks.isNotEmpty) tomlLine('hooks', hooks),
+    if (hooksFormat.isNotEmpty) tomlLine('hooks_format', hooksFormat),
     if (hookTrust.isNotEmpty) tomlLine('hook_trust', hookTrust),
   ];
 }
@@ -166,6 +174,16 @@ const builtinAgents = [
     loaded: r'"path":"[^"]*/skills/[A-Za-z0-9._-]+/SKILL\.md',
   ),
   AgentDef(id: 'cursor', name: 'Cursor Agent', dir: '~/.cursor/skills'),
+  AgentDef(
+    id: 'agy',
+    name: 'Antigravity',
+    dir: '~/.gemini/config/skills',
+    reads: ['~/.agents/skills'],
+    instructions: '~/.gemini/config/GEMINI.md',
+    history: '~/.gemini/antigravity-cli/brain',
+    hooks: '~/.gemini/config/hooks.json',
+    hooksFormat: 'antigravity',
+  ),
 ];
 
 /// The settings file, as read.
@@ -258,6 +276,9 @@ class SkillSettings {
           extra.reads.any((dir) => !homeFolder(dir)) ||
           (extra.history.isNotEmpty && !homeFolder(extra.history)) ||
           (extra.hooks.isNotEmpty && !homeFolder(extra.hooks)) ||
+          (extra.hooksFormat.isNotEmpty &&
+              extra.hooksFormat != 'claude' &&
+              extra.hooksFormat != 'antigravity') ||
           (extra.instructions.isNotEmpty && !homeFolder(extra.instructions))) {
         throw TomlError(
           'agent "${extra.id}" needs a plain id and home-relative folders (~/...)',
