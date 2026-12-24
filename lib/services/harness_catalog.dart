@@ -262,5 +262,39 @@ class HarnessCatalog {
       description:
           'ZCode is configured for Z.AI directly and has no safe built-in updater command.',
     ),
+    HarnessDefinition(
+      id: 'agy',
+      displayName: 'Antigravity CLI',
+      executable: 'agy',
+      versionArgs: ['--version'],
+      updateArgs: ['update'],
+      updateSource: HarnessUpdateSource.officialChannel,
+      configs: [
+        HarnessConfigSpec(
+          label: 'Settings',
+          pathTemplate: '{home}/.gemini/antigravity-cli/settings.json',
+        ),
+        HarnessConfigSpec(
+          label: 'User instructions',
+          pathTemplate: '{home}/.gemini/config/GEMINI.md',
+        ),
+        HarnessConfigSpec(
+          label: 'Hooks',
+          pathTemplate: '{home}/.gemini/config/hooks.json',
+        ),
+        HarnessConfigSpec(
+          label: 'MCP config',
+          pathTemplate: '{home}/.gemini/config/mcp_config.json',
+        ),
+        HarnessConfigSpec(
+          label: 'Credentials',
+          pathTemplate:
+              '{home}/.gemini/antigravity-cli/antigravity-oauth-token-unified',
+          sensitive: true,
+        ),
+      ],
+      description:
+          'Antigravity CLI stores settings and credentials under ~/.gemini/antigravity-cli and shared config under ~/.gemini/config.',
+    ),
   ];
 }

@@ -571,6 +571,36 @@ void main() {
     expect(credentials.sensitive, isTrue);
   });
 
+  test('agy catalog defines executable, update args, and sensitive token', () {
+    final definition = HarnessCatalog.definitions.singleWhere(
+      (definition) => definition.id == 'agy',
+    );
+
+    expect(definition.displayName, 'Antigravity CLI');
+    expect(definition.executable, 'agy');
+    expect(definition.versionArgs, ['--version']);
+    expect(definition.updateArgs, ['update']);
+    expect(definition.updateSource, HarnessUpdateSource.officialChannel);
+    expect(
+      definition.configs.map((config) => config.pathTemplate),
+      containsAll([
+        '{home}/.gemini/antigravity-cli/settings.json',
+        '{home}/.gemini/config/GEMINI.md',
+        '{home}/.gemini/config/hooks.json',
+        '{home}/.gemini/config/mcp_config.json',
+        '{home}/.gemini/antigravity-cli/antigravity-oauth-token-unified',
+      ]),
+    );
+    final credentials = definition.configs.singleWhere(
+      (config) => config.label == 'Credentials',
+    );
+    expect(
+      credentials.pathTemplate,
+      '{home}/.gemini/antigravity-cli/antigravity-oauth-token-unified',
+    );
+    expect(credentials.sensitive, isTrue);
+  });
+
   test('config summaries expose provider hints without secrets', () {
     final directory = Directory.systemTemp.createTempSync(
       'fluttairbar-config-',
