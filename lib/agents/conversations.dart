@@ -32,8 +32,9 @@
 ///
 /// What is read: Claude's `~/.claude/projects` and `history.jsonl`; Codex's
 /// `~/.codex/sessions`, `archived_sessions`, `history.jsonl` and
-/// `session_index.jsonl`; Antigravity's `~/.gemini/antigravity-cli/history.jsonl`.
-/// Never sign-ins, caches or packages.
+/// `session_index.jsonl`; Antigravity's `~/.gemini/antigravity-cli/history.jsonl`
+/// and `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`.
+/// Never sign-ins, caches, media, scratch files or packages.
 library;
 
 import 'dart:async';
@@ -60,7 +61,21 @@ const historySources = [
   ('.codex/history.jsonl', 'codex/history.jsonl'),
   ('.codex/session_index.jsonl', 'codex/session_index.jsonl'),
   ('.gemini/antigravity-cli/history.jsonl', 'agy/history.jsonl'),
+  ('.gemini/antigravity-cli/brain', 'agy/brain'),
 ];
+
+final _agyTranscriptRelative = RegExp(
+  r'^[^/]+/\.system_generated/logs/transcript\.jsonl(\.gz)?$',
+);
+
+/// Whether a file at [relative] (inside history source [to]) is backed up.
+/// For `agy/brain`, only `<id>/.system_generated/logs/transcript.jsonl` (or
+/// its `.gz` copy) is kept; images, videos, logs, scratch files, and other
+/// `.jsonl` files are left out.
+bool includedHistoryFile(String to, String relative) {
+  if (to != 'agy/brain') return true;
+  return _agyTranscriptRelative.hasMatch(relative);
+}
 
 class ConversationsError implements Exception {
   ConversationsError(this.message);
@@ -147,28 +162,36 @@ const _historyFiles = {
   'agy/history.jsonl',
 };
 
-/// What the exclude list leaves out: the Claude project folders and Codex
-/// sessions of every project whose path contains one of its entries, found
-/// in this device's history and in its slim copy (a copy made before the
-/// entry was added stays where it is, and is not sent on), and their lines in
-/// the history files.
+/// What the exclude list leaves out: the Claude project folders, Codex
+/// sessions, and Antigravity conversations of every project whose path
+/// contains one of its entries, found in this device's history and in its
+/// slim copy (a copy made before the entry was added stays where it is, and
+/// is not sent on), and their lines in the history files.
 ///
 /// A project's path is compared the way Claude Code spells it in a folder
 /// name, which cannot tell `/`, `.`, `_` and `-` apart, and without regard to
 /// case: an entry leaves out at least the projects it names. Claude's project
 /// folder name is its path; a Codex session names its own (`cwd`), and a
-/// Codex session that names none is copied.
+/// Codex session that names none is copied; an Antigravity conversation is
+/// mapped to its `workspace` via `history.jsonl` (live or slim copy) or an
+/// optional structured top-level `workspace` field in `transcript.jsonl`, and
+/// one with neither is copied.
 class LeftOut {
   LeftOut(this.exclude);
 
   final List<String> exclude;
 
   /// Left out of the copy, relative to the slim folder: a Claude project as
-  /// `claude/projects/NAME/`, a Codex session as the name of its copy.
+  /// `claude/projects/NAME/`, a Codex or Antigravity session as the name of
+  /// its copy.
   final paths = <String>{};
 
   /// The Codex sessions left out, by id: their history lines go too.
   final codexIds = <String>{};
+
+  /// The Antigravity conversations left out, by lowercased id: their
+  /// history lines and brain transcript copies go too.
+  final agyIds = <String>{};
 
   final _projects = <String, Set<String>>{};
   final _sessions = <String, Set<String>>{};
@@ -198,17 +221,20 @@ class LeftOut {
   }
 
   /// Whether a history record belongs to a project left out: Claude's history
-  /// names its project, Antigravity's its workspace, Codex's its session.
+  /// names its project, Antigravity's its workspace or conversation id,
+  /// Codex's its session.
   bool dropsLine(Object? record) {
     if (record is! Map) return false;
     bool session(Object? id) =>
         id is String && codexIds.contains(id.toLowerCase());
+    bool agy(Object? id) => id is String && agyIds.contains(id.toLowerCase());
     final project = record['project'];
     final workspace = record['workspace'];
     return (project is String && matchOf(project) != null) ||
         (workspace is String && matchOf(workspace) != null) ||
         session(record['session_id']) ||
-        session(record['id']);
+        session(record['id']) ||
+        agy(record['conversationId']);
   }
 
   void _project(String match, String project) =>
@@ -301,7 +327,141 @@ LeftOut findLeftOut(Local local, List<String> exclude, String folder) {
       codex(relative, copy);
     }
   }
+  // Antigravity: history.jsonl maps conversationId to workspace (read both
+  // the live file and any existing slim copy). Transcripts without an entry
+  // there are checked only for a structured top-level `workspace` field;
+  // transcript text is never treated as metadata.
+  final agyMatches = <String, (String match, String workspace)>{};
+  void scanAgyHistory(String path) {
+    for (final record in _jsonlRecords(path)) {
+      final workspace = record['workspace'];
+      final id = record['conversationId'];
+      if (workspace is! String || id is! String || id.isEmpty) continue;
+      final match = left.matchOf(workspace);
+      if (match == null) continue;
+      final key = id.toLowerCase();
+      left.agyIds.add(key);
+      agyMatches.putIfAbsent(key, () => (match, workspace));
+    }
+  }
+
+  scanAgyHistory('${local.home}/.gemini/antigravity-cli/history.jsonl');
+  scanAgyHistory('$folder/agy/history.jsonl.gz');
+  for (final base in [
+    '${local.home}/.gemini/antigravity-cli/brain',
+    '$folder/agy/brain',
+  ]) {
+    for (final file in filesBelow(base)) {
+      final rest = file.substring(base.length + 1);
+      if (!includedHistoryFile('agy/brain', rest)) continue;
+      final id = rest.split('/').first.toLowerCase();
+      var found = agyMatches[id];
+      if (found == null) {
+        final workspace = agyWorkspace(file);
+        final match = workspace == null ? null : left.matchOf(workspace);
+        if (match != null) {
+          left.agyIds.add(id);
+          found = (match, workspace!);
+          agyMatches[id] = found;
+        }
+      }
+      if (found == null) continue;
+      final clean = rest.replaceFirst(RegExp(r'\.gz$'), '');
+      left.paths.add('agy/brain/$clean.gz');
+      left._project(found.$1, claudeName(found.$2));
+      left._session(found.$1, 'agy/brain/$clean');
+    }
+  }
   return left;
+}
+
+/// Reads JSON object records from a plain or gzip JSONL file, skipping
+/// unreadable or malformed lines.
+Iterable<Map<Object?, Object?>> _jsonlRecords(String path) sync* {
+  final file = File(path);
+  if (!file.existsSync()) return;
+  try {
+    final bytes = file.readAsBytesSync();
+    final text = utf8.decode(
+      path.endsWith('.gz') ? gzip.decode(bytes) : bytes,
+      allowMalformed: true,
+    );
+    for (final line in const LineSplitter().convert(text)) {
+      if (line.trim().isEmpty) continue;
+      try {
+        final decoded = jsonDecode(line);
+        if (decoded is Map) yield decoded;
+      } on Object {
+        // Malformed line cannot supply reliable metadata.
+      }
+    }
+  } on Object {
+    // Unreadable or corrupt file supplies no records.
+  }
+}
+
+final _workspaceKey = ascii.encode('"workspace"');
+
+/// Finds an optional structured top-level `workspace` field in an
+/// Antigravity transcript. Transcript text is never treated as metadata.
+class _AgyWorkspaceFinder implements Sink<List<int>> {
+  String? workspace;
+  final _line = BytesBuilder(copy: false);
+
+  void _record() {
+    try {
+      final raw = _line.takeBytes();
+      if (!_contains(raw, _workspaceKey)) return;
+      final record = jsonDecode(utf8.decode(raw));
+      if (record is! Map) return;
+      final value = record['workspace'];
+      if (value is String && value.isNotEmpty) workspace = value;
+    } on Object {
+      // A malformed line cannot supply reliable metadata.
+    }
+  }
+
+  @override
+  void add(List<int> chunk) {
+    var start = 0;
+    for (var i = 0; i < chunk.length; i++) {
+      if (chunk[i] != 10) continue;
+      _line.add(chunk.sublist(start, i));
+      _record();
+      if (workspace != null) return;
+      start = i + 1;
+    }
+    _line.add(chunk.sublist(start));
+  }
+
+  @override
+  void close() {
+    if (workspace == null) _record();
+  }
+}
+
+/// Optional structured top-level `workspace` field from an Antigravity
+/// transcript (JSONL or gzip copy); null when none is present.
+String? agyWorkspace(String path) {
+  final found = _AgyWorkspaceFinder();
+  RandomAccessFile? file;
+  try {
+    file = File(path).openSync();
+    final Sink<List<int>> input = path.endsWith('.gz')
+        ? gzip.decoder.startChunkedConversion(found)
+        : found;
+    while (found.workspace == null) {
+      final chunk = file.readSync(1 << 16);
+      if (chunk.isEmpty) break;
+      input.add(chunk);
+    }
+    input.close();
+  } on Object {
+    found.close();
+  } finally {
+    file?.closeSync();
+  }
+  return found.workspace;
 }
 
 /// Finds a folder in JSONL records, preferring session metadata over older
@@ -565,8 +725,9 @@ Future<Map<String, Object?>> verifyHistory(
     if (!to.startsWith('$provider/')) continue;
     final root = '${local.home}/$from';
     for (final path in filesBelow(root, strict: true)) {
-      if (!path.endsWith('.jsonl')) continue;
-      final relative = '$to${path.substring(root.length)}';
+      final rest = path == root ? '' : path.substring(root.length + 1);
+      if (!includedHistoryFile(to, rest) || !path.endsWith('.jsonl')) continue;
+      final relative = rest.isEmpty ? to : '$to/$rest';
       final name = copyName(relative, path);
       if (left.leavesOut(name)) {
         skipped++;
@@ -764,6 +925,7 @@ Future<Map<String, Object?>> pack(
     }
     for (final source in filesBelow(root)) {
       final rest = source == root ? '' : source.substring(root.length + 1);
+      if (!includedHistoryFile(into, rest)) continue;
       final relative = rest.isEmpty ? into : '$into/$rest';
       if (left.leavesOut(copyName(relative, source))) continue;
       final state = fileState(source);
@@ -1139,8 +1301,11 @@ Map<String, Object?>? _report(String text) {
 Map<String, Object?> status(Local local, ConversationSettings settings) {
   var sessions = 0;
   var originalBytes = 0;
-  for (final (from, _) in historySources) {
-    for (final file in filesBelow('${local.home}/$from')) {
+  for (final (from, to) in historySources) {
+    final root = '${local.home}/$from';
+    for (final file in filesBelow(root)) {
+      final rest = file == root ? '' : file.substring(root.length + 1);
+      if (!includedHistoryFile(to, rest)) continue;
       if (file.endsWith('.jsonl')) sessions++;
       originalBytes += fileState(file)?.$1 ?? 0;
     }

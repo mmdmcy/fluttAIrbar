@@ -117,4 +117,179 @@ void main() {
     expect(text, isNot(contains('work prompt')));
     expect(report['history_lines_left_out'], 1);
   });
+
+  test('agy brain packs only transcript.jsonl and ignores other files', () async {
+    const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const transcript =
+        '.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl';
+    write(transcript, '{"type":"USER_INPUT","content":"hello"}\n');
+    write('.gemini/antigravity-cli/brain/$id/frame.png', 'png-bytes' * 100);
+    write(
+      '.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript_full.jsonl',
+      '{"type":"USER_INPUT","content":"full"}\n',
+    );
+    write(
+      '.gemini/antigravity-cli/brain/$id/.system_generated/logs/chunks/00000000.jsonl',
+      '{"type":"USER_INPUT","content":"chunk"}\n',
+    );
+    write(
+      '.gemini/antigravity-cli/brain/$id/scratch/x/.system_generated/logs/transcript.jsonl',
+      '{"type":"USER_INPUT","content":"nested"}\n',
+    );
+    final settings = ConversationSettings();
+    final st = status(local, settings);
+    expect(st['sessions'], 1);
+    expect(st['original_bytes'], File('${root.path}/$transcript').lengthSync());
+
+    final report = await pack(local, settings);
+    expect(report['sessions'], 1);
+    expect(
+      report['original_bytes'],
+      File('${root.path}/$transcript').lengthSync(),
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$id/.system_generated/logs/transcript.jsonl.gz',
+      ).existsSync(),
+      isTrue,
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$id/frame.png.gz',
+      ).existsSync(),
+      isFalse,
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$id/.system_generated/logs/transcript_full.jsonl.gz',
+      ).existsSync(),
+      isFalse,
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$id/.system_generated/logs/chunks/00000000.jsonl.gz',
+      ).existsSync(),
+      isFalse,
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$id/scratch/x/.system_generated/logs/transcript.jsonl.gz',
+      ).existsSync(),
+      isFalse,
+    );
+
+    final verified = await verifyHistory(local, settings, 'agy');
+    expect(verified['ok'], isTrue);
+    expect(verified['files'], 1);
+    expect(verified['session_files'], 1);
+  });
+
+  test('agy exclusion drops matching history line and brain transcript', () async {
+    const blockedId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    const keptId = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+    const backupOnlyId = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+    const metaId = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+    const textOnlyId = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+    write(
+      '.gemini/antigravity-cli/history.jsonl',
+      '{"display":"work","workspace":"/home/u/Documents/blocked","conversationId":"$blockedId"}\n'
+          '{"display":"work followup","workspace":"/home/u/other","conversationId":"$blockedId"}\n'
+          '{"display":"own","workspace":"/home/u/own","conversationId":"$keptId"}\n',
+    );
+    write(
+      '.gemini/antigravity-cli/brain/$blockedId/.system_generated/logs/transcript.jsonl',
+      '{"type":"USER_INPUT","content":"secret"}\n',
+    );
+    write(
+      '.gemini/antigravity-cli/brain/$keptId/.system_generated/logs/transcript.jsonl',
+      '{"type":"USER_INPUT","content":"keep"}\n',
+    );
+    // Excluded only via existing slim history copy.
+    write(
+      '$backupRoot/test/agy/history.jsonl.gz',
+      '{"display":"old work","workspace":"/home/u/Documents/blocked","conversationId":"$backupOnlyId"}\n',
+      compressed: true,
+    );
+    write(
+      '$backupRoot/test/agy/brain/$backupOnlyId/.system_generated/logs/transcript.jsonl.gz',
+      '{"type":"USER_INPUT","content":"old secret"}\n',
+      compressed: true,
+    );
+    // Structured top-level workspace field in transcript.
+    write(
+      '.gemini/antigravity-cli/brain/$metaId/.system_generated/logs/transcript.jsonl',
+      '{"type":"SYSTEM_MESSAGE","workspace":"/home/u/Documents/blocked","content":"meta"}\n',
+    );
+    // Mentioning "workspace" inside message text is never treated as metadata.
+    write(
+      '.gemini/antigravity-cli/brain/$textOnlyId/.system_generated/logs/transcript.jsonl',
+      '{"type":"USER_INPUT","content":"{\\"workspace\\":\\"/home/u/Documents/blocked\\"}"}\n',
+    );
+
+    final settings = ConversationSettings.parse('exclude = ["blocked"]\n');
+    final left = findLeftOut(
+      local,
+      settings.exclude,
+      '${root.path}/$backupRoot/test',
+    );
+    expect(left.agyIds, containsAll([blockedId, backupOnlyId, metaId]));
+    expect(left.agyIds, isNot(contains(keptId)));
+    expect(left.agyIds, isNot(contains(textOnlyId)));
+    expect(
+      left.paths,
+      containsAll([
+        'agy/brain/$blockedId/.system_generated/logs/transcript.jsonl.gz',
+        'agy/brain/$backupOnlyId/.system_generated/logs/transcript.jsonl.gz',
+        'agy/brain/$metaId/.system_generated/logs/transcript.jsonl.gz',
+      ]),
+    );
+    expect(
+      left.paths,
+      isNot(
+        contains(
+          'agy/brain/$keptId/.system_generated/logs/transcript.jsonl.gz',
+        ),
+      ),
+    );
+    expect(
+      left.paths,
+      isNot(
+        contains(
+          'agy/brain/$textOnlyId/.system_generated/logs/transcript.jsonl.gz',
+        ),
+      ),
+    );
+
+    final report = await pack(local, settings);
+    expect(report['history_lines_left_out'], 2);
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$blockedId/.system_generated/logs/transcript.jsonl.gz',
+      ).existsSync(),
+      isFalse,
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$metaId/.system_generated/logs/transcript.jsonl.gz',
+      ).existsSync(),
+      isFalse,
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$keptId/.system_generated/logs/transcript.jsonl.gz',
+      ).existsSync(),
+      isTrue,
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$textOnlyId/.system_generated/logs/transcript.jsonl.gz',
+      ).existsSync(),
+      isTrue,
+    );
+
+    final verified = await verifyHistory(local, settings, 'agy');
+    expect(verified['ok'], isTrue);
+    expect(verified['excluded_files'], 2);
+    expect(verified['session_files'], 2);
+  });
 }
