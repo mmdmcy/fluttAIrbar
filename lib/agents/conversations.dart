@@ -32,7 +32,8 @@
 ///
 /// What is read: Claude's `~/.claude/projects` and `history.jsonl`; Codex's
 /// `~/.codex/sessions`, `archived_sessions`, `history.jsonl` and
-/// `session_index.jsonl`. Never sign-ins, caches or packages.
+/// `session_index.jsonl`; Antigravity's `~/.gemini/antigravity-cli/history.jsonl`.
+/// Never sign-ins, caches or packages.
 library;
 
 import 'dart:async';
@@ -58,6 +59,7 @@ const historySources = [
   ('.codex/archived_sessions', 'codex/archived_sessions'),
   ('.codex/history.jsonl', 'codex/history.jsonl'),
   ('.codex/session_index.jsonl', 'codex/session_index.jsonl'),
+  ('.gemini/antigravity-cli/history.jsonl', 'agy/history.jsonl'),
 ];
 
 class ConversationsError implements Exception {
@@ -142,6 +144,7 @@ const _historyFiles = {
   'claude/history.jsonl',
   'codex/history.jsonl',
   'codex/session_index.jsonl',
+  'agy/history.jsonl',
 };
 
 /// What the exclude list leaves out: the Claude project folders and Codex
@@ -195,13 +198,15 @@ class LeftOut {
   }
 
   /// Whether a history record belongs to a project left out: Claude's history
-  /// names its project, Codex's its session.
+  /// names its project, Antigravity's its workspace, Codex's its session.
   bool dropsLine(Object? record) {
     if (record is! Map) return false;
     bool session(Object? id) =>
         id is String && codexIds.contains(id.toLowerCase());
     final project = record['project'];
+    final workspace = record['workspace'];
     return (project is String && matchOf(project) != null) ||
+        (workspace is String && matchOf(workspace) != null) ||
         session(record['session_id']) ||
         session(record['id']);
   }
@@ -1244,7 +1249,7 @@ String textStatus(Map<String, Object?> report) {
   final now = unixNow();
   final copies = (report['copies'] as List).cast<Map<String, Object?>>();
   final lines = [
-    'Conversation history on ${report['device']}: ${report['sessions']} sessions, ${_mb(report['original_bytes'] as int)} (Claude and Codex)',
+    'Conversation history on ${report['device']}: ${report['sessions']} sessions, ${_mb(report['original_bytes'] as int)} (Claude, Codex and Antigravity)',
     ..._excludedLines(report),
     if (copies.isEmpty)
       '  no slim copies here yet: fluttairbar-cli conversations copy',

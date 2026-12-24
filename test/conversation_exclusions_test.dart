@@ -99,4 +99,22 @@ void main() {
       expect(left.dropsLine({'session_id': 'another'}), isFalse);
     },
   );
+
+  test('agy history.jsonl is packed and filtered by workspace', () async {
+    write(
+      '.gemini/antigravity-cli/history.jsonl',
+      '{"display":"work prompt","workspace":"/home/u/Documents/blocked","conversationId":"a1"}\n'
+          '{"display":"own prompt","workspace":"/home/u/own","conversationId":"a2"}\n',
+    );
+    final settings = ConversationSettings.parse('exclude = ["blocked"]\n');
+    final report = await pack(local, settings);
+    final copy = File(
+      '${root.path}/$backupRoot/test/agy/history.jsonl.gz',
+    );
+    expect(copy.existsSync(), isTrue);
+    final text = utf8.decode(gzip.decode(copy.readAsBytesSync()));
+    expect(text, contains('own prompt'));
+    expect(text, isNot(contains('work prompt')));
+    expect(report['history_lines_left_out'], 1);
+  });
 }
