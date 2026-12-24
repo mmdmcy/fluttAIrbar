@@ -102,8 +102,8 @@ The same command line manages the coding agents on a device: one collection
 of [Agent Skills](https://agentskills.io) linked into every agent, one
 instructions file every agent starts with, hooks added to each agent's own
 settings, a quiz of what an agent knows
-before it opens a project, and a kept copy of the Claude Code and Codex
-conversation history. It works on its own; a fleet tool can run it on each
+before it opens a project, and a kept copy of the Claude Code, Codex and
+Antigravity (`agy`) conversation history. It works on its own; a fleet tool can run it on each
 device over SSH with `--format json` and present the answers.
 
 ```text
@@ -143,11 +143,13 @@ reads = ["~/.agents/skills"]
 ```
 
 Built in: Claude Code, Codex, OpenCode (it also reads `~/.claude/skills`), Pi
-(also `~/.agents/skills`) and Cursor Agent. `skills` reports
+(also `~/.agents/skills`), Cursor Agent and Antigravity (`agy`,
+`~/.gemini/config/skills`, also `~/.agents/skills`, instructions at
+`~/.gemini/config/GEMINI.md`). `skills` reports
 (`fluttairbar.skills.v1`) the collections and their commit, and per skill and
 agent `linked`, `via DIR` (linked in another folder the agent reads), `copy`,
 `link -> TARGET`, `off` or `missing`, with how many sessions of the last 30
-days loaded it (from Claude Code, Codex and Pi history) and what keeps an
+days loaded it (from Claude Code, Codex, Pi and Antigravity history) and what keeps an
 agent from seeing it (a SKILL.md without a header, name or description).
 `install` links skills, and with `--all` the shared instructions file as each
 agent's own (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, ...), but refuses to
@@ -178,7 +180,8 @@ description = "What it does"
 ~/PATH` registers one. An agent has hooks when its entry in the agent table
 names a hook settings file, a JSON file with a `hooks` object in Claude
 Code's shape: built in for Claude Code (`~/.claude/settings.json`) and Codex
-(`~/.codex/hooks.json`); an `[[agent]]` in skills.toml can set
+(`~/.codex/hooks.json`), or Antigravity's native named-block format
+(`~/.gemini/config/hooks.json`, `hooks_format = "antigravity"`); an `[[agent]]` in skills.toml can set
 `hooks = "~/PATH"` for another agent that reads the same shape. Codex runs a
 hook from that file only once its exact definition is trusted (its `/hooks`
 review); its entry's `hook_trust = ["codex", "app-server"]` names the app
@@ -213,7 +216,9 @@ session, only the projects you `exclude` are left out, and a copy never
 touches its source. `pack` writes a slim copy
 of this device's history (Claude Code `~/.claude/projects` and
 `history.jsonl`; Codex `sessions`, `archived_sessions`, `history.jsonl`,
-`session_index.jsonl`) to `~/Backups/conversations/DEVICE/`: every word kept,
+`session_index.jsonl`; Antigravity `~/.gemini/antigravity-cli/history.jsonl`
+and `brain/<id>/.system_generated/logs/transcript.jsonl` only, skipping media,
+logs and scratch files) to `~/Backups/conversations/DEVICE/`: every word kept,
 screenshots replaced by a note of their size, gzip, only files that changed.
 `copy` packs both devices of each pair and rsyncs each side's folder to the
 other, never with `--delete`; the other device needs `fluttairbar-cli` too.
@@ -249,7 +254,10 @@ off the other device, for example an employer's: a project whose path
 contains one of its entries is never packed and never copied, in either
 direction. Claude Code's project folder name is its path; a Codex session
 names the folder it ran in (`cwd`, or `<cwd>` in older sessions), and one
-that names none is copied. Paths are compared the way Claude Code spells
+that names none is copied. Antigravity history lines name their `workspace`,
+and matching `conversationId` entries exclude both the history line and
+`brain/<id>/.system_generated/logs/transcript.jsonl.gz` (plus any transcript
+carrying a matching structured top-level `workspace` field). Paths are compared the way Claude Code spells
 them in folder names (`/`, `.`, `_` and `-` are one character to it) and
 without regard to case, so an entry leaves out at least what it names. The
 lines of those projects are left out of the slim `history.jsonl` and

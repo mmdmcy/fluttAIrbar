@@ -5,7 +5,7 @@ Harnesses are the AI command-line tools fluttAIrbar checks and updates.
 ### Harness updates
 
 The harness view scans only this fixed allowlist: `pi`, `codex`, `claude`,
-`grok`, `cursor-agent`, `opencode`, `fx`, `ori`, and `zcode`. It never accepts an
+`grok`, `cursor-agent`, `opencode`, `fx`, `ori`, `zcode`, and `agy`. It never accepts an
 arbitrary package or shell command. Open the labeled `Harnesses` button in the
 panel header, expand any harness to see its config files, and use its
 individual `Update` action or the safe `Update all` button. The default

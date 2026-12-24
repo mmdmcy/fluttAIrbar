@@ -1,6 +1,6 @@
 ---
 name: fluttairbar
-description: Check the AI command-line tools on this device (Claude Code, Codex, OpenCode, Pi, Cursor Agent, Grok Build, fx, Ori, ZCode) for their installed and newest versions and safe updates, and how much of the Claude, Codex and Cursor subscriptions signed in here is used, which agent skills, hooks and instructions file each coding agent has, and whether conversation history is kept on two devices, with fluttAIrbar's command line `fluttairbar-cli`. Use when asked whether AI tools are up to date, how much usage or limit is left, when a limit resets, before updating an AI command-line tool, or which skills an agent has.
+description: Check the AI command-line tools on this device (Claude Code, Codex, OpenCode, Pi, Cursor Agent, Antigravity (agy), Grok Build, fx, Ori, ZCode) for their installed and newest versions and safe updates, and how much of the Claude, Codex and Cursor subscriptions signed in here is used, which agent skills, hooks and instructions file each coding agent has, and whether conversation history is kept on two devices, with fluttAIrbar's command line `fluttairbar-cli`. Use when asked whether AI tools are up to date, how much usage or limit is left, when a limit resets, before updating an AI command-line tool, or which skills an agent has.
 ---
 
 # fluttAIrbar
@@ -24,7 +24,7 @@ One object per tool: `id`, `name`, `installed`, `currentVersion`,
 - `updateAvailable` with `ageGateSatisfied: false` means the release is
   newer than 14 days: fluttAIrbar holds npm and GitHub releases back until
   then. Say so; do not install it another way.
-- `officialChannel` tools (Claude Code's native install, Grok Build) update
+- `officialChannel` tools (Claude Code's native install, Grok Build, Antigravity CLI) update
   through their own updater.
 
 ## Usage limits
@@ -63,7 +63,10 @@ fluttairbar-cli hooks install --all -n      # what adding them would do; nothing
 fluttairbar-cli conversations --json        # history kept here, last copies, `behind`
 ```
 
-`skills` lists per skill and agent `linked`, `via DIR`, `copy`, `off` or
+`skills`, `hooks`, and `conversations` include Antigravity (`agy`): skill
+links and usage counts from `~/.gemini/antigravity-cli/brain`, native
+`hooks.json` management (`hooks_format = "antigravity"`), and `history.jsonl`
+plus slim `transcript.jsonl` backups. `skills` lists per skill and agent `linked`, `via DIR`, `copy`, `off` or
 `missing`, and for each agent whether its instructions file is `linked` to
 the shared one. `conversations` shows `behind`: directions of the copy that
 keep failing, with days, and `excluded`: per entry of `exclude` in
