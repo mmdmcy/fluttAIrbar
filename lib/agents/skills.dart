@@ -150,7 +150,11 @@ Future<Probe> probeDevice(
     }
     probe.dirs[dir] = _sorted(entries);
   }
-  final usage = await runShell(usageScript(agents), home: local.home);
+  final usage = await runShell(
+    usageScript(agents),
+    home: local.home,
+    timeout: const Duration(minutes: 3),
+  );
   for (final line in '${usage.stdout}'.split('\n')) {
     if (!line.startsWith('used=')) continue;
     final parts = line.substring(5).split('|');
@@ -195,7 +199,8 @@ String _linkTarget(String path) {
 /// the names are counted. `find` and `grep` read the history fast.
 String usageScript(List<AgentDef> agents) {
   final script = StringBuffer(
-    r'''used() { sed -E 's#/SKILL\.md$##; s#^([^:]*):.*/([^/]+)$#\2 \1#' | sort -u | awk '{print $1}' | sort | uniq -c | awk -v a="$1" '{print "used=" a "|" $2 "|" $1}'; }
+    r'''export LC_ALL=C
+used() { sed -E 's#/SKILL\.md$##; s#^([^:]*):.*/([^/]+)$#\2 \1#' | sort -u | awk '{print $1}' | sort | uniq -c | awk -v a="$1" '{print "used=" a "|" $2 "|" $1}'; }
 ''',
   );
   for (final agent in agents) {

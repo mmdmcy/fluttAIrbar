@@ -320,6 +320,7 @@ void main() {
       expect(script, contains('used claude'));
       expect(script, contains('used codex'));
       expect(script, contains('used pi'));
+      expect(script, contains('used agy'));
       expect(
         script,
         isNot(contains('used opencode')),
@@ -329,10 +330,50 @@ void main() {
         script,
         contains(r"""'"path":"[^"]*/skills/[A-Za-z0-9._-]+/SKILL\.md'"""),
       );
+      expect(
+        script,
+        contains(
+          r"""'"name":"read_file","args":\{[^}]*"Path":"(\\")?[^"]*/skills/[A-Za-z0-9._-]+/SKILL\.md'""",
+        ),
+      );
       for (final word in ['rm ', 'mv ', 'ln ', '> ']) {
         expect(script, isNot(contains(word)));
       }
     });
+
+    test('agy loaded pattern counts real read_file skill loads only', () async {
+      final root = Directory.systemTemp.createTempSync('agy-usage-test-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final brain = Directory('${root.path}/.gemini/antigravity-cli/brain');
+      final s1 = File('${brain.path}/s1/.system_generated/logs/transcript.jsonl')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          [
+            r'{"tool_calls":[{"name":"read_file","args":{"Path":"\"/home/u/.gemini/config/skills/way-of-working/SKILL.md\""}}]}',
+            r'{"tool_calls":[{"name":"read_file","args":{"EndLine":"200","Path":"\"/home/u/.gemini/antigravity-cli/builtin/skills/agy-customizations/SKILL.md\"","StartLine":"1"}}]}',
+            r'{"tool_calls":[{"name":"read_file","args":{"Path":"\"/home/u/repo/README.md\""}}]}',
+            r'{"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"grep SKILL.md /home/u/.gemini/config/skills/ignored-cmd/SKILL.md\""}}]}',
+            r'{"content":"{\"name\":\"read_file\",\"args\":{\"Path\":\"\\\"/home/u/.gemini/config/skills/quoted-fake/SKILL.md\\\"\"}}"}',
+          ].join('\n'),
+        );
+      expect(s1.existsSync(), isTrue);
+      final agy = builtinAgents.singleWhere((a) => a.id == 'agy');
+      final result = await Process.run(
+        '/bin/sh',
+        ['-c', usageScript([agy])],
+        environment: {'HOME': root.path},
+      );
+      expect(result.exitCode, 0);
+      final lines = '${result.stdout}'
+          .split('\n')
+          .where((l) => l.startsWith('used='))
+          .toList()
+        ..sort();
+      expect(lines, [
+        'used=agy|agy-customizations|1',
+        'used=agy|way-of-working|1',
+      ]);
+    }, skip: Platform.isWindows);
 
     test('paths are quoted for the shell, only HOME expands', () {
       expect(shellPath("~/Documents/it's"), "\"\$HOME\"/'Documents/it'\\''s'");

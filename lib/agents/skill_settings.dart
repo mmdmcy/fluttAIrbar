@@ -181,6 +181,10 @@ const builtinAgents = [
     reads: ['~/.agents/skills'],
     instructions: '~/.gemini/config/GEMINI.md',
     history: '~/.gemini/antigravity-cli/brain',
+    // Antigravity double-encodes read_file's Path arg; keys are sorted so
+    // another arg (e.g. EndLine) may appear before Path.
+    loaded:
+        r'"name":"read_file","args":\{[^}]*"Path":"(\\")?[^"]*/skills/[A-Za-z0-9._-]+/SKILL\.md',
     hooks: '~/.gemini/config/hooks.json',
     hooksFormat: 'antigravity',
   ),
