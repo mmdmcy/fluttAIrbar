@@ -296,12 +296,16 @@ Map<String, Object?> buildReport({
   // The link's target decides: into a collection, or elsewhere. Two
   // collections can hold a skill of the same name; the link counts for the
   // one its target resolves into, and for the other it is a link elsewhere.
+  final collectionRoots = <String, String>{
+    for (final path in found.keys) path: _canonicalPath(expand(path)),
+  };
   String? collectionOf(String name, String target) {
+    final resolved = _canonicalPath(target);
     for (final collection in found.values) {
+      final path = collection['path'] as String;
       if (skillsOf(collection).any((skill) => skill['name'] == name) &&
-          _trimSlash(target) ==
-              '${expand(collection['path'] as String)}/$name') {
-        return collection['path'] as String;
+          resolved == _canonicalPath('${collectionRoots[path]}/$name')) {
+        return path;
       }
     }
     return null;
@@ -341,6 +345,9 @@ Map<String, Object?> buildReport({
     return 'link -> ${tilde(target)}';
   }
 
+  final resolvedShared = shared.isNotEmpty
+      ? _canonicalPath(expand(shared))
+      : '';
   final agents = <Map<String, Object?>>[
     for (final agent in table.where((a) => probe.present.contains(a.id)))
       {
@@ -353,8 +360,8 @@ Map<String, Object?> buildReport({
         'instructions': switch (probe.instructions[agent.id]) {
           null => '',
           final state when state.startsWith('link:') =>
-            shared.isNotEmpty &&
-                    _trimSlash(state.substring(5)) == expand(shared)
+            resolvedShared.isNotEmpty &&
+                    _canonicalPath(state.substring(5)) == resolvedShared
                 ? 'linked'
                 : 'link -> ${tilde(state.substring(5))}',
           final state => state,
@@ -481,6 +488,28 @@ Map<String, Object?> buildReport({
 
 String _trimSlash(String path) =>
     path.endsWith('/') ? path.substring(0, path.length - 1) : path;
+
+/// Resolves symlinks along [path], falling back to [path] when it does not
+/// exist locally (for example in remote probes or pure unit tests).
+String _canonicalPath(String path) {
+  final trimmed = _trimSlash(path);
+  try {
+    return _trimSlash(File(trimmed).resolveSymbolicLinksSync());
+  } on FileSystemException {
+    final slash = trimmed.lastIndexOf('/');
+    if (slash > 0) {
+      try {
+        final parent = _trimSlash(
+          Directory(trimmed.substring(0, slash)).resolveSymbolicLinksSync(),
+        );
+        return '$parent/${trimmed.substring(slash + 1)}';
+      } on FileSystemException {
+        return trimmed;
+      }
+    }
+    return trimmed;
+  }
+}
 
 Map<String, T> _sorted<T>(Map<String, T> map) => {
   for (final key in map.keys.toList()..sort()) key: map[key] as T,

@@ -310,6 +310,70 @@ void main() {
       expect(state(elsewhere, 'claude'), 'link -> ~/fleet/agents/AGENTS.md');
     });
 
+    test(
+      'canonical targets match through symlinked parent directories',
+      () async {
+        final root = Directory.systemTemp.createTempSync('fab-symlink-');
+        addTearDown(() => root.deleteSync(recursive: true));
+        final home = root.resolveSymbolicLinksSync();
+        File('$home/repo/agents/AGENTS.md')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('rules\n');
+        writeSkill('$home/repo/skills', 'my-skill');
+        File('$home/other/AGENTS.md')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('other\n');
+        writeSkill('$home/other/skills', 'my-skill');
+
+        Directory('$home/cfg').createSync(recursive: true);
+        Link('$home/cfg/agents').createSync('$home/repo/agents');
+        Link('$home/cfg/skills').createSync('$home/repo/skills');
+
+        // Claude points through the symlinked parent; Codex points elsewhere.
+        Directory('$home/.claude/skills').createSync(recursive: true);
+        Link('$home/.claude/CLAUDE.md').createSync('$home/cfg/agents/AGENTS.md');
+        Link(
+          '$home/.claude/skills/my-skill',
+        ).createSync('$home/cfg/skills/my-skill');
+
+        Directory('$home/.codex/skills').createSync(recursive: true);
+        Link('$home/.codex/AGENTS.md').createSync('$home/other/AGENTS.md');
+        Link(
+          '$home/.codex/skills/my-skill',
+        ).createSync('$home/other/skills/my-skill');
+
+        final local = tempLocal(Directory(home));
+        final table = SkillSettings().agentTable();
+        final probe = await probeDevice(
+          local,
+          ['~/cfg/skills'],
+          table,
+          '~/cfg/agents/AGENTS.md',
+        );
+        final shown = buildReport(
+          device: 'a',
+          collections: ['~/cfg/skills'],
+          off: const {},
+          shared: '~/cfg/agents/AGENTS.md',
+          table: table,
+          probe: probe,
+        );
+        String instructionsOf(String id) =>
+            (shown['agents'] as List).cast<Map>().firstWhere(
+                  (a) => a['agent'] == id,
+                )['instructions']
+                as String;
+        expect(instructionsOf('claude'), 'linked');
+        expect(instructionsOf('codex'), 'link -> ~/other/AGENTS.md');
+        expect((row(shown, 'my-skill')['agents'] as Map)['claude'], 'linked');
+        expect(
+          (row(shown, 'my-skill')['agents'] as Map)['codex'],
+          'link -> ~/other/skills/my-skill',
+        );
+      },
+      skip: Platform.isWindows,
+    );
+
     test('a SKILL.md an agent cannot see or choose is flagged', () {
       expect(skillProblems('x', 'Does x', 'x', '---'), isEmpty);
       expect(skillProblems('x', '', 'y', '# x'), hasLength(3));
