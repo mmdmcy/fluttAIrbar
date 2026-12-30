@@ -321,6 +321,19 @@ class HarnessManager {
         }
       }
     }
+    final priorPrimary = await _findExecutable(status.definition.executable);
+    String? priorPrimaryVersion;
+    if (pinnedTargetRequired &&
+        priorPrimary != null &&
+        !executables.contains(priorPrimary)) {
+      final priorCheck = await _runner.run(
+        priorPrimary,
+        status.definition.versionArgs,
+      );
+      if (priorCheck.succeeded) {
+        priorPrimaryVersion = _versionFrom(priorCheck.stdout);
+      }
+    }
     CommandResult result = const CommandResult(
       exitCode: 0,
       stdout: '',
@@ -365,11 +378,19 @@ class HarnessManager {
           ? _versionFrom(verification.stdout)
           : null;
       final expectedVersion = targetVersion;
+      final untouchedNewerPrimary =
+          pinnedTargetRequired &&
+          !executables.contains(verificationExecutable) &&
+          verificationExecutable == priorPrimary &&
+          priorPrimaryVersion != null &&
+          verifiedVersion == priorPrimaryVersion &&
+          compareVersions(priorPrimaryVersion, expectedVersion) > 0;
       final mismatch =
-          verifiedVersion == null ||
-          (pinnedTargetRequired
-              ? compareVersions(verifiedVersion, expectedVersion) != 0
-              : compareVersions(verifiedVersion, expectedVersion) < 0);
+          !untouchedNewerPrimary &&
+          (verifiedVersion == null ||
+              (pinnedTargetRequired
+                  ? compareVersions(verifiedVersion, expectedVersion) != 0
+                  : compareVersions(verifiedVersion, expectedVersion) < 0));
       if (mismatch) {
         final detail = !verification.succeeded
             ? _commandFailure(verification, prefix: 'version verification')
@@ -386,7 +407,8 @@ class HarnessManager {
       return HarnessUpdateResult(
         status: status,
         outcome: HarnessUpdateOutcome.updated,
-        message: 'Updated to $verifiedVersion',
+        message:
+            'Updated to ${untouchedNewerPrimary ? expectedVersion : verifiedVersion}',
         exitCode: result.exitCode,
       );
     }

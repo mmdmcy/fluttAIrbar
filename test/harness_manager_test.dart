@@ -1452,6 +1452,72 @@ void main() {
       );
     });
 
+    test('pinned update of secondary copy succeeds when primary is already newer', () async {
+      final runner = _MultiCopyCommandRunner(
+        primaryPath: '/primary/bin/test',
+        primaryBefore: '1.5.0',
+        primaryAfter: '1.5.0',
+        secondaryPath: '/secondary/bin/test',
+        secondaryAfter: '1.3.0',
+      );
+      final manager = HarnessManager(
+        runner: runner,
+        definitions: const [definition],
+        now: () => DateTime.utc(2026, 12, 12),
+      );
+      addTearDown(manager.dispose);
+      final status = HarnessStatus(
+        definition: definition,
+        configs: const [],
+        executablePath: '/secondary/bin/test',
+        currentVersion: '1.0.0',
+        release: HarnessRelease(
+          latestVersion: '1.5.0',
+          publishedAt: DateTime.utc(2026, 12, 11),
+          eligibleVersion: '1.3.0',
+          eligiblePublishedAt: DateTime.utc(2026, 11, 24),
+          source: HarnessUpdateSource.npm,
+        ),
+      );
+
+      final result = await manager.update(status);
+      expect(result.outcome, HarnessUpdateOutcome.updated);
+      expect(result.message, 'Updated to 1.3.0');
+    });
+
+    test('pinned update fails when untouched primary unexpectedly changes', () async {
+      final runner = _MultiCopyCommandRunner(
+        primaryPath: '/primary/bin/test',
+        primaryBefore: '1.4.0',
+        primaryAfter: '1.5.0',
+        secondaryPath: '/secondary/bin/test',
+        secondaryAfter: '1.3.0',
+      );
+      final manager = HarnessManager(
+        runner: runner,
+        definitions: const [definition],
+        now: () => DateTime.utc(2026, 12, 12),
+      );
+      addTearDown(manager.dispose);
+      final status = HarnessStatus(
+        definition: definition,
+        configs: const [],
+        executablePath: '/secondary/bin/test',
+        currentVersion: '1.0.0',
+        release: HarnessRelease(
+          latestVersion: '1.5.0',
+          publishedAt: DateTime.utc(2026, 12, 11),
+          eligibleVersion: '1.3.0',
+          eligiblePublishedAt: DateTime.utc(2026, 11, 24),
+          source: HarnessUpdateSource.npm,
+        ),
+      );
+
+      final result = await manager.update(status);
+      expect(result.outcome, HarnessUpdateOutcome.failed);
+      expect(result.message, contains('expected 1.3.0'));
+    });
+
     test('a release newer than npm latest is never eligible', () {
       final eligible = HarnessRelease.newestEligible(
         {
@@ -1464,6 +1530,54 @@ void main() {
       expect(eligible?.version, '1.0.0');
     });
   });
+}
+
+class _MultiCopyCommandRunner implements CommandRunner {
+  _MultiCopyCommandRunner({
+    required this.primaryPath,
+    required this.primaryBefore,
+    required this.primaryAfter,
+    required this.secondaryPath,
+    required this.secondaryAfter,
+  });
+
+  final String primaryPath;
+  final String primaryBefore;
+  final String primaryAfter;
+  final String secondaryPath;
+  final String secondaryAfter;
+  bool _updated = false;
+
+  @override
+  Future<CommandResult> run(
+    String executable,
+    List<String> arguments, {
+    Duration timeout = const Duration(seconds: 10),
+    Map<String, String> environment = const {},
+  }) async {
+    if (executable == 'which' && arguments.single == 'test') {
+      return CommandResult(exitCode: 0, stdout: '$primaryPath\n', stderr: '');
+    }
+    if (arguments.contains('install') && arguments.contains('--global')) {
+      _updated = true;
+      return const CommandResult(exitCode: 0, stdout: 'updated\n', stderr: '');
+    }
+    if (executable == primaryPath && arguments.single == '--version') {
+      return CommandResult(
+        exitCode: 0,
+        stdout: '${_updated ? primaryAfter : primaryBefore}\n',
+        stderr: '',
+      );
+    }
+    if (executable == secondaryPath && arguments.single == '--version') {
+      return CommandResult(
+        exitCode: 0,
+        stdout: '${_updated ? secondaryAfter : '1.0.0'}\n',
+        stderr: '',
+      );
+    }
+    return const CommandResult(exitCode: 0, stdout: '', stderr: '');
+  }
 }
 
 class _FakeCommandRunner implements CommandRunner {
