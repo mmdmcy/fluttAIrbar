@@ -55,14 +55,26 @@ const _longTimeout = Duration(hours: 4);
 
 var _tempCounter = 0;
 
-String _posixRelative(String path) => path.replaceAll('\\', '/');
+String _posixRelative(String path, {bool? isWindows}) =>
+    (isWindows ?? Platform.pathSeparator == '\\')
+    ? path.replaceAll('\\', '/')
+    : path;
+
+bool _isSafeRelative(String relative, {bool? isWindows}) {
+  final win = isWindows ?? Platform.pathSeparator == '\\';
+  final normalized = _posixRelative(relative, isWindows: win);
+  if (normalized.isEmpty) return true;
+  if (normalized.startsWith('/')) return false;
+  if (win && RegExp(r'^[A-Za-z]:').hasMatch(normalized)) return false;
+  final parts = normalized.split('/');
+  return !parts.contains('..') && !parts.contains('.');
+}
 
 String _uniqueTempPath(String path) {
   final parent = File(path).parent..createSync(recursive: true);
-  final name = _posixRelative(path).split('/').last;
   final nonce = _tempCounter++;
   final rand = Random.secure().nextInt(1 << 30).toRadixString(36);
-  return '${parent.path}/.$name.$pid.$nonce.$rand.part';
+  return '${parent.path}/.tmp.$pid.$nonce.$rand.part';
 }
 
 void _writeTempAtomically(String path, String content) {
@@ -101,9 +113,11 @@ final _agyTranscriptRelative = RegExp(
 /// For `agy/brain`, only `<id>/.system_generated/logs/transcript.jsonl` (or
 /// its `.gz` copy) is kept; images, videos, logs, scratch files, and other
 /// `.jsonl` files are left out.
-bool includedHistoryFile(String to, String relative) {
+bool includedHistoryFile(String to, String relative, {bool? isWindows}) {
   if (to != 'agy/brain') return true;
-  return _agyTranscriptRelative.hasMatch(_posixRelative(relative));
+  final normalized = _posixRelative(relative, isWindows: isWindows);
+  if (!_isSafeRelative(normalized, isWindows: isWindows)) return false;
+  return _agyTranscriptRelative.hasMatch(normalized);
 }
 
 class ConversationsError implements Exception {
@@ -244,8 +258,8 @@ class LeftOut {
   }
 
   /// Whether the copy named [relative] (inside the slim folder) is left out.
-  bool leavesOut(String relative) {
-    final normalized = _posixRelative(relative);
+  bool leavesOut(String relative, {bool? isWindows}) {
+    final normalized = _posixRelative(relative, isWindows: isWindows);
     if (paths.contains(normalized)) return true;
     final parts = normalized.split('/');
     return parts.length > 3 &&
@@ -304,44 +318,133 @@ List<String> _folders(String path) {
   }
 }
 
-Map<String, List<String>> _readAgyWorkspaces(String folder) {
-  final file = File('$folder/$_agyExcludedName');
+String _shortHash(String text) {
+  var h1 = 0x811c9dc5;
+  var h2 = 0x01000193;
+  for (final byte in utf8.encode(text)) {
+    h1 = ((h1 ^ byte) * 0x01000193) & 0xffffffff;
+    h2 = ((h2 ^ (byte + 31)) * 0x85ebca6b) & 0xffffffff;
+  }
+  return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
+}
+
+/// Local cache path for persisted Antigravity conversation exclusions.
+/// Stored under `stateHome` (outside the rsync-synced backup folder) so
+/// peers never transfer excluded workspace paths or conversation IDs.
+String agyExcludedCachePath(Local local, String folder) {
+  var normalized = Directory(folder).absolute.path;
+  if (Platform.pathSeparator == '\\') {
+    normalized = normalized.replaceAll('\\', '/').toLowerCase();
+  }
+  normalized = normalized.replaceAll(RegExp(r'/+$'), '');
+  final safeDevice = local.device.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+  final label = safeDevice.length > 48 ? safeDevice.substring(0, 48) : safeDevice;
+  return '${local.stateHome}/fluttairbar/excluded-agy/$label-${_shortHash(normalized)}.json';
+}
+
+Map<String, List<String>> _readAgyWorkspaces(String cachePath) {
+  final file = File(cachePath);
   if (!file.existsSync()) return {};
+  final String raw;
   try {
-    final decoded = jsonDecode(file.readAsStringSync());
-    if (decoded is! Map) return {};
-    return {
-      for (final entry in decoded.entries)
-        if (entry.key is String && entry.value is List)
-          entry.key as String: [
-            for (final item in entry.value as List)
-              if (item is String && item.isNotEmpty) item,
-          ],
-    };
-  } on Object {
-    return {};
+    raw = file.readAsStringSync();
+  } on FileSystemException catch (error) {
+    throw ConversationsError(
+      'cannot read Antigravity exclusion cache $cachePath: ${error.message}',
+    );
+  }
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } on FormatException catch (error) {
+    throw ConversationsError(
+      'corrupt Antigravity exclusion cache $cachePath: ${error.message}',
+    );
+  }
+  if (decoded is! Map) {
+    throw ConversationsError(
+      'corrupt Antigravity exclusion cache $cachePath: expected JSON object',
+    );
+  }
+  final result = <String, List<String>>{};
+  for (final entry in decoded.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    if (key is! String || value is! List) {
+      throw ConversationsError(
+        'corrupt Antigravity exclusion cache $cachePath: expected string -> list of strings',
+      );
+    }
+    final workspaces = <String>[];
+    for (final item in value) {
+      if (item is! String || item.isEmpty) {
+        throw ConversationsError(
+          'corrupt Antigravity exclusion cache $cachePath: invalid workspace entry for "$key"',
+        );
+      }
+      workspaces.add(item);
+    }
+    result[key] = workspaces;
+  }
+  return result;
+}
+
+final _agyCacheQueues = <String, Future<void>>{};
+
+void _withFileLock(String lockPath, void Function() action) {
+  final file = File(lockPath);
+  file.parent.createSync(recursive: true);
+  final handle = file.openSync(mode: FileMode.append);
+  try {
+    handle.lockSync(FileLock.blockingExclusive);
+    try {
+      action();
+    } finally {
+      handle.unlockSync();
+    }
+  } finally {
+    handle.closeSync();
   }
 }
 
-void _writeAgyWorkspaces(String folder, Map<String, Set<String>> discovered) {
+/// Merges [discovered] conversationId -> workspace mappings into [cachePath]
+/// while holding both an in-process queue and an OS file lock so concurrent
+/// packs never drop each other's exclusions. Fails closed on corrupt JSON.
+Future<void> updateAgyWorkspaces(
+  String cachePath,
+  Map<String, Set<String>> discovered,
+) async {
   if (discovered.isEmpty) return;
-  final merged = <String, Set<String>>{
-    for (final entry in _readAgyWorkspaces(folder).entries)
-      entry.key: entry.value.toSet(),
-  };
-  var changed = false;
-  for (final entry in discovered.entries) {
-    final target = merged.putIfAbsent(entry.key, () => <String>{});
-    for (final workspace in entry.value) {
-      if (target.add(workspace)) changed = true;
+  final previous = _agyCacheQueues[cachePath] ?? Future<void>.value();
+  final done = Completer<void>();
+  _agyCacheQueues[cachePath] = done.future;
+  await previous;
+  try {
+    _withFileLock('$cachePath.lock', () {
+      final merged = <String, Set<String>>{
+        for (final entry in _readAgyWorkspaces(cachePath).entries)
+          entry.key: entry.value.toSet(),
+      };
+      var changed = false;
+      for (final entry in discovered.entries) {
+        final target = merged.putIfAbsent(entry.key, () => <String>{});
+        for (final workspace in entry.value) {
+          if (target.add(workspace)) changed = true;
+        }
+      }
+      if (!changed) return;
+      final sorted = {
+        for (final key in merged.keys.toList()..sort())
+          key: merged[key]!.toList()..sort(),
+      };
+      _writeTempAtomically(cachePath, jsonEncode(sorted));
+    });
+  } finally {
+    done.complete();
+    if (identical(_agyCacheQueues[cachePath], done.future)) {
+      _agyCacheQueues.remove(cachePath);
     }
   }
-  if (!changed) return;
-  final sorted = {
-    for (final key in merged.keys.toList()..sort())
-      key: merged[key]!.toList()..sort(),
-  };
-  _writeTempAtomically('$folder/$_agyExcludedName', jsonEncode(sorted));
 }
 
 /// What [exclude] leaves out of this device's history and of its slim copy
@@ -427,7 +530,8 @@ LeftOut findLeftOut(Local local, List<String> exclude, String folder) {
 
   scanAgyHistory('${local.home}/.gemini/antigravity-cli/history.jsonl');
   scanAgyHistory('$folder/agy/history.jsonl.gz');
-  for (final entry in _readAgyWorkspaces(folder).entries) {
+  for (final entry
+      in _readAgyWorkspaces(agyExcludedCachePath(local, folder)).entries) {
     for (final workspace in entry.value) {
       recordAgyWorkspace(entry.key, workspace);
     }
@@ -810,6 +914,11 @@ Future<Map<String, Object?>> verifyHistory(
       final rest = path == root
           ? ''
           : _posixRelative(path.substring(root.length + 1));
+      if (!_isSafeRelative(rest)) {
+        errors.update('unsafe relative path', (n) => n + 1, ifAbsent: () => 1);
+        failed++;
+        continue;
+      }
       if (!includedHistoryFile(to, rest) || !path.endsWith('.jsonl')) continue;
       final relative = rest.isEmpty ? to : '$to/$rest';
       final name = copyName(relative, path);
@@ -976,7 +1085,10 @@ Future<Map<String, Object?>> pack(
   final folder = '${local.home}/$backupRoot/${local.device}';
   Directory(folder).createSync(recursive: true);
   final left = findLeftOut(local, settings.exclude, folder);
-  _writeAgyWorkspaces(folder, left.agyWorkspaces);
+  await updateAgyWorkspaces(
+    agyExcludedCachePath(local, folder),
+    left.agyWorkspaces,
+  );
   final manifestPath = '$folder/$_manifestName';
   final manifest = <String, Object?>{};
   try {
@@ -1020,6 +1132,12 @@ Future<Map<String, Object?>> pack(
       final rest = source == root
           ? ''
           : _posixRelative(source.substring(root.length + 1));
+      if (!_isSafeRelative(rest)) {
+        (report['failed'] as List<String>).add(
+          '${rest.isEmpty ? into : '$into/$rest'}: unsafe relative path',
+        );
+        continue;
+      }
       if (!includedHistoryFile(into, rest)) continue;
       final relative = rest.isEmpty ? into : '$into/$rest';
       if (left.leavesOut(copyName(relative, source))) continue;

@@ -344,7 +344,7 @@ void main() {
       ).existsSync(),
       isFalse,
     );
-    // Second pack: slim history no longer contains $id, but .excluded-agy.json does.
+    // Second pack: slim history no longer contains $id, but the local cache does.
     final second = await pack(local, settings);
     expect(
       second['excluded_paths'],
@@ -356,6 +356,61 @@ void main() {
       ).existsSync(),
       isFalse,
     );
+    // The exclusion cache must live outside the rsync-synced backup folder.
+    final folder = '${root.path}/$backupRoot/test';
+    expect(File('$folder/.excluded-agy.json').existsSync(), isFalse);
+    final cachePath = agyExcludedCachePath(local, folder);
+    expect(cachePath.startsWith('$folder/'), isFalse);
+    expect(File(cachePath).existsSync(), isTrue);
+  });
+
+  test('corrupt exclusion cache fails closed instead of dropping exclusions', () async {
+    const id = '33333333-3333-3333-3333-333333333333';
+    write(
+      '.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl',
+      '{"type":"USER_INPUT","content":"secret"}\n',
+    );
+    final folder = '${root.path}/$backupRoot/test';
+    final cachePath = agyExcludedCachePath(local, folder);
+    final settings = ConversationSettings.parse('exclude = ["blocked"]\n');
+
+    for (final corrupt in ['{broken', '[]', '{"$id": "not-a-list"}', '{"$id": [123]}']) {
+      File(cachePath)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(corrupt);
+      expect(
+        () => findLeftOut(local, settings.exclude, folder),
+        throwsA(isA<ConversationsError>()),
+      );
+      await expectLater(
+        pack(local, settings),
+        throwsA(isA<ConversationsError>()),
+      );
+      await expectLater(
+        updateAgyWorkspaces(cachePath, {id: {'/home/u/blocked'}}),
+        throwsA(isA<ConversationsError>()),
+      );
+      expect(
+        File('$folder/agy/brain/$id/.system_generated/logs/transcript.jsonl.gz')
+            .existsSync(),
+        isFalse,
+      );
+    }
+  });
+
+  test('concurrent exclusion cache updates merge without losing entries', () async {
+    final folder = '${root.path}/$backupRoot/test';
+    final cachePath = agyExcludedCachePath(local, folder);
+    await Future.wait([
+      for (var i = 0; i < 8; i++)
+        updateAgyWorkspaces(cachePath, {
+          'id-$i': {'/home/u/Documents/blocked-$i'},
+        }),
+    ]);
+    final decoded = jsonDecode(File(cachePath).readAsStringSync()) as Map;
+    for (var i = 0; i < 8; i++) {
+      expect(decoded['id-$i'], ['/home/u/Documents/blocked-$i']);
+    }
   });
 
   test('concurrent packs use unique temp files and produce valid output', () async {
@@ -381,17 +436,80 @@ void main() {
     );
   });
 
-  test('backslash relative paths are normalized for agy matching and exclusions', () {
+  test('long filenames pack cleanly without hitting the 255-byte temp name limit', () async {
+    final longName = '${'a' * 238}.jsonl';
+    write('.claude/projects/demo/$longName', '{"text":"long"}\n');
+    final report = await pack(local, ConversationSettings());
+    expect(report['failed'], isEmpty);
+    final copy = File(
+      '${root.path}/$backupRoot/test/claude/projects/demo/$longName.gz',
+    );
+    expect(copy.existsSync(), isTrue);
+    expect(utf8.decode(gzip.decode(copy.readAsBytesSync())), '{"text":"long"}\n');
+  }, skip: Platform.isWindows);
+
+  test('backslash paths normalize only on Windows and stay literal on POSIX', () async {
     const rel = r'id123\.system_generated\logs\transcript.jsonl';
-    expect(includedHistoryFile('agy/brain', rel), isTrue);
+    expect(includedHistoryFile('agy/brain', rel, isWindows: true), isTrue);
+    expect(includedHistoryFile('agy/brain', rel, isWindows: false), isFalse);
     expect(
-      includedHistoryFile('agy/brain', r'id123\scratch\notes.txt'),
+      includedHistoryFile(
+        'agy/brain',
+        r'id123\scratch\notes.txt',
+        isWindows: true,
+      ),
+      isFalse,
+    );
+    expect(
+      includedHistoryFile(
+        'agy/brain',
+        r'..\.system_generated\logs\transcript.jsonl',
+        isWindows: true,
+      ),
       isFalse,
     );
     final left = LeftOut(['blocked'])..paths.add('claude/projects/blocked/');
     expect(
-      left.leavesOut(r'claude\projects\blocked\session.jsonl.gz'),
+      left.leavesOut(
+        r'claude\projects\blocked\session.jsonl.gz',
+        isWindows: true,
+      ),
       isTrue,
     );
+    expect(
+      left.leavesOut(
+        r'claude\projects\blocked\session.jsonl.gz',
+        isWindows: false,
+      ),
+      isFalse,
+    );
+    if (!Platform.isWindows) {
+      write('.claude/projects/demo/a/b.jsonl', '{"kind":"slash"}\n');
+      write(r'.claude/projects/demo/a\b.jsonl', '{"kind":"backslash"}\n');
+      write(r'.claude/projects/demo/..\escape.jsonl', '{"kind":"literal"}\n');
+      final report = await pack(local, ConversationSettings());
+      expect(report['failed'], isEmpty);
+      final folder = '${root.path}/$backupRoot/test';
+      final slashCopy = File('$folder/claude/projects/demo/a/b.jsonl.gz');
+      final backslashCopy = File(
+        '$folder/claude/projects/demo/${r'a\b.jsonl.gz'}',
+      );
+      final literalCopy = File(
+        '$folder/claude/projects/demo/${r'..\escape.jsonl.gz'}',
+      );
+      expect(utf8.decode(gzip.decode(slashCopy.readAsBytesSync())), '{"kind":"slash"}\n');
+      expect(
+        utf8.decode(gzip.decode(backslashCopy.readAsBytesSync())),
+        '{"kind":"backslash"}\n',
+      );
+      expect(
+        utf8.decode(gzip.decode(literalCopy.readAsBytesSync())),
+        '{"kind":"literal"}\n',
+      );
+      expect(
+        File('$folder/claude/projects/escape.jsonl.gz').existsSync(),
+        isFalse,
+      );
+    }
   });
 }
