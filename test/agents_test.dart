@@ -646,6 +646,66 @@ loaded = 'Base directory for this skill: [^"\\]*'
     );
 
     test(
+      'repeated same-day instructions replacements keep both backups',
+      () async {
+        final date = civilDate();
+        final instructions = File('${root.path}/.codex/AGENTS.md')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('first\n');
+        final (firstCode, _) = await cli([
+          'install',
+          '--all',
+          '--replace',
+          '--agent',
+          'codex',
+          '-y',
+        ]);
+        expect(firstCode, 0);
+        Link(instructions.path).deleteSync();
+        instructions.writeAsStringSync('second\n');
+        final (secondCode, _) = await cli([
+          'install',
+          '--all',
+          '--replace',
+          '--agent',
+          'codex',
+          '-y',
+        ]);
+        expect(secondCode, 0);
+        final retiredDir =
+            '${root.path}/.local/share/fluttairbar/retired/instructions-$date';
+        expect(File('$retiredDir/codex-AGENTS.md').readAsStringSync(), 'first\n');
+        expect(
+          File('$retiredDir/codex-AGENTS.md-2').readAsStringSync(),
+          'second\n',
+        );
+      },
+    );
+
+    test('runPlan fails when an intermediate command in a step fails', () async {
+      final failing = Plan(
+        device: 'testbox',
+        skills: 1,
+        agents: 1,
+        steps: [
+          Step(
+            'claude',
+            'demo',
+            'replace',
+            '~/target',
+            'mkdir -p /proc/nonexistent/dir && mv /nonexistent/a /nonexistent/b && ln -s /a /b',
+          ),
+        ],
+        inPlace: const [],
+        refused: const [],
+      );
+      await expectLater(
+        runPlan(local, failing),
+        throwsA(isA<SkillsError>()),
+      );
+    });
+
+    test(
       'install refuses to link instructions that are not on the device',
       () async {
         File('${root.path}/Documents/team/agents/AGENTS.md').deleteSync();
@@ -1286,6 +1346,20 @@ for line in sys.stdin:
       expect(current().keys, ['hooks']);
     });
 
+    test('a dangling hooks symlink is refused instead of overwritten', () async {
+      settingsJson.deleteSync();
+      Link(settingsJson.path).createSync('${root.path}/does-not-exist.json');
+      final (code, plan) = await cli(['install', 'promise-check', '-y']);
+      expect(code, 0);
+      expect(plan['steps'], isEmpty);
+      expect(plan['refused'], contains(contains('dangling symlink')));
+      expect(
+        FileSystemEntity.typeSync(settingsJson.path, followLinks: false),
+        FileSystemEntityType.link,
+      );
+      expect(backups(), isEmpty);
+    });
+
     test('antigravity hooks.json supports read, install, replace, remove, and refuses bad shapes', () async {
       Directory('${root.path}/.gemini/config').createSync(recursive: true);
       final agyHooks = File('${root.path}/.gemini/config/hooks.json')
@@ -1481,6 +1555,78 @@ description = "Antigravity PreToolUse guard"
   });
 
   group('conversations', () {
+    test('verify agy is accepted by the CLI', () async {
+      final root = Directory.systemTemp.createTempSync('fab-agy-cli-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final local = tempLocal(root);
+      File(
+        '${root.path}/.gemini/antigravity-cli/brain/aaa/.system_generated/logs/transcript.jsonl',
+      )
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"type":"USER_INPUT","content":"hi"}\n');
+      await pack(local, ConversationSettings());
+      final out = StringBuffer();
+      final code = await runConversationsCommand(
+        ['verify', 'agy', '--format', 'json'],
+        out: out,
+        err: StringBuffer(),
+        local: local,
+      );
+      expect(code, 0);
+      final report = jsonDecode(out.toString()) as Map<String, Object?>;
+      expect(report['provider'], 'agy');
+      expect(report['ok'], isTrue);
+    });
+
+    test('conversations copy exits 1 when an executed direction fails', () async {
+      final root = Directory.systemTemp.createTempSync('fab-copy-fail-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final local = tempLocal(root);
+      final settingsFile = File('${root.path}/conversations.toml')
+        ..writeAsStringSync('[[pair]]\ndevices = ["testbox", "peer"]\n');
+      final failRsh = File('${root.path}/fail-rsh')
+        ..writeAsStringSync('#!/bin/sh\necho "ssh failed" >&2\nexit 255\n');
+      await Process.run('chmod', ['+x', failRsh.path]);
+
+      final out = StringBuffer();
+      final code = await runConversationsCommand(
+        [
+          'copy',
+          '--settings',
+          settingsFile.path,
+          '--rsh',
+          'peer=${failRsh.path}',
+          '--format',
+          'json',
+        ],
+        out: out,
+        err: StringBuffer(),
+        local: local,
+      );
+      expect(code, 1);
+      final report = jsonDecode(out.toString()) as Map<String, Object?>;
+      final runs = (report['runs'] as List).cast<Map<String, Object?>>();
+      expect(runs.every((r) => r['result'] == 'failed'), isTrue);
+
+      final textOut = StringBuffer();
+      final textErr = StringBuffer();
+      final textCode = await runConversationsCommand(
+        [
+          'copy',
+          '--settings',
+          settingsFile.path,
+          '--rsh',
+          'peer=${failRsh.path}',
+        ],
+        out: textOut,
+        err: textErr,
+        local: local,
+      );
+      expect(textCode, 1);
+      expect(textOut.toString(), contains('failed'));
+      expect(textErr.toString(), contains('copy direction(s) failed'));
+    });
+
     test('a failed pack is not reported as a successful backup', () async {
       final root = Directory.systemTemp.createTempSync('fab-blocked-');
       addTearDown(() => root.deleteSync(recursive: true));

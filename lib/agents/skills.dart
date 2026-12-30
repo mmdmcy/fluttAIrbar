@@ -559,7 +559,7 @@ class Plan {
 
   String get script => steps.isEmpty
       ? ''
-      : 'set -eu\n${steps.map((step) => step.command).join('\n')}\necho done\n';
+      : 'set -eu\n${steps.map((step) => '{ ${step.command}; } || exit \$?').join('\n')}\necho done\n';
 
   /// The one question before the links are made: the count the list shows,
   /// replacements named.
@@ -639,8 +639,16 @@ Plan installPlan({
   final steps = <Step>[];
   final inPlace = <String>[];
   final refused = <String>[];
-  String retiredFolder(String path) =>
-      shellPath(path.substring(0, path.lastIndexOf('/')));
+  String replaceStep({
+    required String source,
+    required String retired,
+    required String ln,
+  }) {
+    final slash = retired.lastIndexOf('/');
+    final folder = retired.substring(0, slash);
+    final base = retired.substring(slash + 1);
+    return 'd=${shellPath(folder)} && b=${shellQuote(base)} && dst="\$d/\$b" && n=2 && while [ -e "\$dst" ] || [ -L "\$dst" ]; do dst="\$d/\$b-\$n"; n=\$((n + 1)); done && mkdir -p "\$d" && mv ${shellPath(source)} "\$dst" && $ln';
+  }
   // Links this plan makes, as (folder, skill): an agent that also reads that
   // folder (OpenCode reads Claude Code's) needs no link of its own.
   final planned = <(String, String)>[];
@@ -683,7 +691,7 @@ Plan installPlan({
             name,
             'replace',
             target,
-            'mkdir -p ${retiredFolder(retired)} && mv ${shellPath(link)} ${shellPath(retired)} && $ln',
+            replaceStep(source: link, retired: retired, ln: ln),
           ),
         );
       } else {
@@ -723,7 +731,7 @@ Plan installPlan({
             '(instructions)',
             'replace',
             shared,
-            'mkdir -p ${retiredFolder(retired)} && mv ${shellPath(def.instructions)} ${shellPath(retired)} && $ln',
+            replaceStep(source: def.instructions, retired: retired, ln: ln),
           ),
         );
       } else {

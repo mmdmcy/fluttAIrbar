@@ -292,4 +292,106 @@ void main() {
     expect(verified['excluded_files'], 2);
     expect(verified['session_files'], 2);
   });
+
+  test('later blocked workspace record in agy transcript excludes it', () async {
+    const id = '11111111-1111-1111-1111-111111111111';
+    write(
+      '.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl',
+      '{"type":"SYSTEM_MESSAGE","workspace":"/home/u/allowed"}\n'
+          '{"type":"SYSTEM_MESSAGE","workspace":"/home/u/Documents/blocked"}\n',
+    );
+    final path =
+        '${root.path}/.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl';
+    expect(agyWorkspaces(path), {'/home/u/allowed', '/home/u/Documents/blocked'});
+    final settings = ConversationSettings.parse('exclude = ["blocked"]\n');
+    final report = await pack(local, settings);
+    expect(
+      report['excluded_paths'],
+      contains('agy/brain/$id/.system_generated/logs/transcript.jsonl.gz'),
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$id/.system_generated/logs/transcript.jsonl.gz',
+      ).existsSync(),
+      isFalse,
+    );
+  });
+
+  test('agy exclusion from slim history persists across subsequent packs', () async {
+    const id = '22222222-2222-2222-2222-222222222222';
+    write(
+      '.gemini/antigravity-cli/history.jsonl',
+      '{"display":"own","workspace":"/home/u/own","conversationId":"own-id"}\n',
+    );
+    write(
+      '$backupRoot/test/agy/history.jsonl.gz',
+      '{"display":"old work","workspace":"/home/u/Documents/blocked","conversationId":"$id"}\n',
+      compressed: true,
+    );
+    write(
+      '.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl',
+      '{"type":"USER_INPUT","content":"secret"}\n',
+    );
+    final settings = ConversationSettings.parse('exclude = ["blocked"]\n');
+    final first = await pack(local, settings);
+    expect(
+      first['excluded_paths'],
+      contains('agy/brain/$id/.system_generated/logs/transcript.jsonl.gz'),
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$id/.system_generated/logs/transcript.jsonl.gz',
+      ).existsSync(),
+      isFalse,
+    );
+    // Second pack: slim history no longer contains $id, but .excluded-agy.json does.
+    final second = await pack(local, settings);
+    expect(
+      second['excluded_paths'],
+      contains('agy/brain/$id/.system_generated/logs/transcript.jsonl.gz'),
+    );
+    expect(
+      File(
+        '${root.path}/$backupRoot/test/agy/brain/$id/.system_generated/logs/transcript.jsonl.gz',
+      ).existsSync(),
+      isFalse,
+    );
+  });
+
+  test('concurrent packs use unique temp files and produce valid output', () async {
+    write(
+      '.claude/projects/demo/session.jsonl',
+      '{"text":"hello"}\n{"text":"world"}\n',
+    );
+    final settings = ConversationSettings();
+    final reports = await Future.wait([
+      pack(local, settings),
+      pack(local, settings),
+    ]);
+    for (final report in reports) {
+      expect(report['failed'], isEmpty);
+    }
+    final copy = File(
+      '${root.path}/$backupRoot/test/claude/projects/demo/session.jsonl.gz',
+    );
+    expect(copy.existsSync(), isTrue);
+    expect(
+      utf8.decode(gzip.decode(copy.readAsBytesSync())),
+      '{"text":"hello"}\n{"text":"world"}\n',
+    );
+  });
+
+  test('backslash relative paths are normalized for agy matching and exclusions', () {
+    const rel = r'id123\.system_generated\logs\transcript.jsonl';
+    expect(includedHistoryFile('agy/brain', rel), isTrue);
+    expect(
+      includedHistoryFile('agy/brain', r'id123\scratch\notes.txt'),
+      isFalse,
+    );
+    final left = LeftOut(['blocked'])..paths.add('claude/projects/blocked/');
+    expect(
+      left.leavesOut(r'claude\projects\blocked\session.jsonl.gz'),
+      isTrue,
+    );
+  });
 }

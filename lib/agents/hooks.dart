@@ -576,6 +576,11 @@ class AgentHooks {
       : 'ok';
 }
 
+bool _isUnresolvedLink(String path) =>
+    FileSystemEntity.typeSync(path, followLinks: false) ==
+        FileSystemEntityType.link &&
+    !File(path).existsSync();
+
 /// Reads the hook settings of every agent in [table]. Read-only.
 List<AgentHooks> readAgents(Local local, List<AgentDef> table) {
   final agents = <AgentHooks>[];
@@ -584,7 +589,12 @@ List<AgentHooks> readAgents(Local local, List<AgentDef> table) {
     final entry = AgentHooks(def, present: present);
     agents.add(entry);
     if (!present || !entry.hasHooks) continue;
-    final file = File(local.expand(def.hooks));
+    final path = local.expand(def.hooks);
+    if (_isUnresolvedLink(path)) {
+      entry.error = '${def.hooks} is a dangling symlink';
+      continue;
+    }
+    final file = File(path);
     if (!file.existsSync()) continue;
     try {
       entry
@@ -933,6 +943,9 @@ Map<String, Object?> runHooksPlan(
     final entry = probe.agents.firstWhere((a) => a.agent.id == agentId);
     final shown = entry.agent.hooks;
     final path = local.expand(shown);
+    if (_isUnresolvedLink(path)) {
+      throw HooksError('$shown is a dangling symlink; nothing changed');
+    }
     final file = File(path);
     final now = file.existsSync() ? file.readAsStringSync() : '';
     if (file.existsSync() != entry.exists || now != entry.text) {
@@ -1086,7 +1099,12 @@ void _chmod(String path, int mode) {
 /// temporary file with the file's own permissions, so a reader never sees
 /// half a file.
 void _writeInPlaceOf(String path, String text, int? mode) {
-  final target = File(path).existsSync()
+  if (_isUnresolvedLink(path)) {
+    throw HooksError('$path is a dangling symlink; nothing changed');
+  }
+  final target =
+      FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.link
       ? File(path).resolveSymbolicLinksSync()
       : path;
   File(target).parent.createSync(recursive: true);

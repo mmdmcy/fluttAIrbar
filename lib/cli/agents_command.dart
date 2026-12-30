@@ -556,87 +556,103 @@ Future<int> runQuizCommand(
   }
 });
 
-/// `fluttairbar-cli conversations [pack|copy|verify claude|verify codex]`.
+/// `fluttairbar-cli conversations [pack|copy|verify claude|verify codex|verify agy]`.
 Future<int> runConversationsCommand(
   List<String> args, {
   required StringSink out,
   required StringSink err,
   Local? local,
-}) => _guard(args, out, err, (opts) async {
-  final here = local ?? Local.system();
-  final store = SettingsStore(
-    here,
-    given: opts.settings,
-    name: 'conversations.toml',
-  );
-  final settings = conversations
-      .loadConversationSettings(store)
-      .excluding(opts.exclude);
-  final command = opts.words.isEmpty ? 'status' : opts.words.first;
-  if (command == 'verify' &&
-      opts.words.length == 2 &&
-      const {'claude', 'codex'}.contains(opts.words.last)) {
-    final report = await conversations.verifyHistory(
+}) async {
+  var exitCode = 0;
+  final code = await _guard(args, out, err, (opts) async {
+    final here = local ?? Local.system();
+    final store = SettingsStore(
       here,
-      settings,
-      opts.words.last,
+      given: opts.settings,
+      name: 'conversations.toml',
     );
-    final summary =
-        '${report["session_files"]} session files, ${report["records"]} records, ${report["unparsed_lines"]} unparsed original lines preserved, ${report["excluded_files"]} excluded files, ${report["failed"]} failed';
-    if (report['ok'] != true) {
-      throw CliFailure(
-        1,
-        'No complete verified history: $summary ${report['errors']}',
+    final settings = conversations
+        .loadConversationSettings(store)
+        .excluding(opts.exclude);
+    final command = opts.words.isEmpty ? 'status' : opts.words.first;
+    if (command == 'verify' &&
+        opts.words.length == 2 &&
+        const {'claude', 'codex', 'agy'}.contains(opts.words.last)) {
+      final report = await conversations.verifyHistory(
+        here,
+        settings,
+        opts.words.last,
       );
-    }
-    _emit(opts, out, report, 'Verified $summary');
-    return;
-  }
-  if (opts.words.length > 1) {
-    throw CliFailure(
-      64,
-      'usage: fluttairbar-cli conversations [pack|copy|verify claude|verify codex] [--exclude TEXT]...',
-    );
-  }
-  switch (command) {
-    case 'status':
-      final report = conversations.status(here, settings);
-      report['settings'] = store.fromStdin ? '-' : store.path;
-      _emit(opts, out, report, conversations.textStatus(report));
-    case 'pack':
-      if (opts.dryRun) {
-        err.writeln('dry run, would: pack this device\'s history');
-        return;
-      }
-      final report = await conversations.pack(here, settings);
-      if ((report['failed'] as List).isNotEmpty) {
+      final summary =
+          '${report["session_files"]} session files, ${report["records"]} records, ${report["unparsed_lines"]} unparsed original lines preserved, ${report["excluded_files"]} excluded files, ${report["failed"]} failed';
+      if (report['ok'] != true) {
         throw CliFailure(
           1,
-          'Could not pack ${(report["failed"] as List).length} file(s)',
+          'No complete verified history: $summary ${report['errors']}',
         );
       }
-      _emit(opts, out, report, conversations.textPack(report));
-    case 'copy':
-      final names = {...opts.rsh.keys, ...opts.hosts.keys, ...opts.pack.keys};
-      final report = await conversations.copy(
-        local: here,
-        settings: settings,
-        execute: !opts.dryRun,
-        bwlimit: opts.bwlimit,
-        reach: {
-          for (final name in names)
-            name: conversations.Reach(
-              opts.rsh[name] ?? conversations.defaultRsh,
-              opts.hosts[name] ?? name,
-              pack: opts.pack[name],
-            ),
-        },
-      );
-      _emit(opts, out, report, conversations.textCopy(report));
-    default:
+      _emit(opts, out, report, 'Verified $summary');
+      return;
+    }
+    if (opts.words.length > 1) {
       throw CliFailure(
         64,
-        'unknown conversations command "$command": status, pack, copy, verify claude, verify codex',
+        'usage: fluttairbar-cli conversations [pack|copy|verify claude|verify codex|verify agy] [--exclude TEXT]...',
       );
-  }
-});
+    }
+    switch (command) {
+      case 'status':
+        final report = conversations.status(here, settings);
+        report['settings'] = store.fromStdin ? '-' : store.path;
+        _emit(opts, out, report, conversations.textStatus(report));
+      case 'pack':
+        if (opts.dryRun) {
+          err.writeln('dry run, would: pack this device\'s history');
+          return;
+        }
+        final report = await conversations.pack(here, settings);
+        if ((report['failed'] as List).isNotEmpty) {
+          throw CliFailure(
+            1,
+            'Could not pack ${(report["failed"] as List).length} file(s)',
+          );
+        }
+        _emit(opts, out, report, conversations.textPack(report));
+      case 'copy':
+        final names = {...opts.rsh.keys, ...opts.hosts.keys, ...opts.pack.keys};
+        final report = await conversations.copy(
+          local: here,
+          settings: settings,
+          execute: !opts.dryRun,
+          bwlimit: opts.bwlimit,
+          reach: {
+            for (final name in names)
+              name: conversations.Reach(
+                opts.rsh[name] ?? conversations.defaultRsh,
+                opts.hosts[name] ?? name,
+                pack: opts.pack[name],
+              ),
+          },
+        );
+        _emit(opts, out, report, conversations.textCopy(report));
+        if (!opts.dryRun) {
+          final failed = (report['runs'] as List)
+              .cast<Map<String, Object?>>()
+              .where((run) => run['result'] == 'failed')
+              .length;
+          if (failed > 0) {
+            exitCode = 1;
+            if (!opts.json) {
+              err.writeln('error: $failed copy direction(s) failed');
+            }
+          }
+        }
+      default:
+        throw CliFailure(
+          64,
+          'unknown conversations command "$command": status, pack, copy, verify claude, verify codex, verify agy',
+        );
+    }
+  });
+  return code != 0 ? code : exitCode;
+}
