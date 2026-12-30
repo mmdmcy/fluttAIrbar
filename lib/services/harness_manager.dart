@@ -288,7 +288,7 @@ class HarnessManager {
         message:
             'Skipped: no release newer than ${status.currentVersion} has '
             'passed the 14-day age gate (latest ${release.latestVersion}, '
-            '${release.ageLabel})',
+            '${release.ageLabelAt(now: _now())})',
       );
     }
 
@@ -303,6 +303,24 @@ class HarnessManager {
         return version == null || compareVersions(version, targetVersion) < 0;
       }),
     ];
+    final pinnedTargetRequired =
+        status.requiresReleaseAge &&
+        !allowEarlyRelease &&
+        targetVersion != status.release!.latestVersion;
+    if (pinnedTargetRequired) {
+      for (final path in executables) {
+        if (!_canPinUpdate(status, path)) {
+          return HarnessUpdateResult(
+            status: status,
+            outcome: HarnessUpdateOutcome.skipped,
+            message:
+                'Skipped: cannot pin ${status.definition.displayName} to eligible '
+                'version $targetVersion (latest ${status.release!.latestVersion} '
+                'has not passed the 14-day age gate)',
+          );
+        }
+      }
+    }
     CommandResult result = const CommandResult(
       exitCode: 0,
       stdout: '',
@@ -318,7 +336,12 @@ class HarnessManager {
       final version = verification.succeeded
           ? _versionFrom(verification.stdout)
           : null;
-      if (version == null || compareVersions(version, targetVersion) < 0) {
+      final mismatch =
+          version == null ||
+          (pinnedTargetRequired
+              ? compareVersions(version, targetVersion) != 0
+              : compareVersions(version, targetVersion) < 0);
+      if (mismatch) {
         return HarnessUpdateResult(
           status: status,
           outcome: HarnessUpdateOutcome.failed,
@@ -342,8 +365,12 @@ class HarnessManager {
           ? _versionFrom(verification.stdout)
           : null;
       final expectedVersion = targetVersion;
-      if (verifiedVersion == null ||
-          compareVersions(verifiedVersion, expectedVersion) < 0) {
+      final mismatch =
+          verifiedVersion == null ||
+          (pinnedTargetRequired
+              ? compareVersions(verifiedVersion, expectedVersion) != 0
+              : compareVersions(verifiedVersion, expectedVersion) < 0);
+      if (mismatch) {
         final detail = !verification.succeeded
             ? _commandFailure(verification, prefix: 'version verification')
             : verifiedVersion == null
@@ -541,6 +568,19 @@ class HarnessManager {
       message: 'Synced to background daemon $daemonVersion',
       exitCode: 0,
     );
+  }
+
+  bool _canPinUpdate(HarnessStatus status, String executable) {
+    final definition = status.definition;
+    final packageName = definition.npmPackage;
+    if (status.updateSource != HarnessUpdateSource.npm || packageName == null) {
+      return false;
+    }
+    if (definition.updateWithNpmGlobal) return true;
+    if (definition.updatePackageInPlace && _npmPrefixFor(executable) != null) {
+      return true;
+    }
+    return false;
   }
 
   Future<CommandResult> _runUpdate(
@@ -836,6 +876,7 @@ class HarnessManager {
       installSource: installSource,
       additionalExecutableVersions: additionalExecutableVersions,
       otherCopies: otherCopies,
+      checkedAt: _now(),
     );
   }
 

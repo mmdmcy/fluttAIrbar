@@ -1342,6 +1342,7 @@ void main() {
       expect(status.release!.eligibleVersion, '1.3.0');
       expect(status.release!.eligiblePublishedAt, DateTime.utc(2026, 11, 24));
       expect(status.updateTargetVersion(), '1.3.0');
+      expect(status.ageGateSatisfied(now: DateTime.utc(2026, 12, 12)), isTrue);
       expect(status.ageGateSatisfied(), isTrue);
 
       final result = await manager.update(status);
@@ -1373,6 +1374,7 @@ void main() {
       addTearDown(manager.dispose);
 
       expect(status.eligibleUpdateAvailable, isFalse);
+      expect(status.ageGateSatisfied(now: DateTime.utc(2026, 12, 12)), isFalse);
       expect(status.ageGateSatisfied(), isFalse);
       final result = await manager.update(status);
       expect(result.outcome, HarnessUpdateOutcome.skipped);
@@ -1390,6 +1392,64 @@ void main() {
       final result = await manager.update(status);
       expect(result.outcome, HarnessUpdateOutcome.failed);
       expect(result.message, contains('expected 1.3.0'));
+    });
+
+    test('a pinned age-gated update rejects a younger installed version', () async {
+      final (manager, _, status) = await discover(
+        times,
+        updatedVersion: '1.5.0',
+      );
+      addTearDown(manager.dispose);
+
+      final result = await manager.update(status);
+      expect(result.outcome, HarnessUpdateOutcome.failed);
+      expect(result.message, contains('expected 1.3.0'));
+    });
+
+    test('unpinned updater is skipped when eligible is older than latest', () async {
+      const unpinned = HarnessDefinition(
+        id: 'pi-test',
+        displayName: 'Pi test',
+        executable: 'pi-test',
+        versionArgs: ['--version'],
+        updateArgs: ['update', '--self'],
+        updateSource: HarnessUpdateSource.npm,
+        npmPackages: ['test-package'],
+        configs: [],
+      );
+      final runner = _FakeCommandRunner(updatedVersion: '1.5.0');
+      final manager = HarnessManager(
+        runner: runner,
+        definitions: const [unpinned],
+        now: () => DateTime.utc(2026, 12, 12),
+      );
+      addTearDown(manager.dispose);
+      runner.responses['which pi-test'] = const CommandResult(
+        exitCode: 0,
+        stdout: '/tmp/pi-test\n',
+        stderr: '',
+      );
+      runner.responses['/tmp/pi-test --version'] = const CommandResult(
+        exitCode: 0,
+        stdout: '1.0.0\n',
+        stderr: '',
+      );
+      runner.responses['npm view test-package version time --json'] =
+          const CommandResult(
+            exitCode: 0,
+            stdout: '{"version":"1.5.0","time":$times}',
+            stderr: '',
+          );
+
+      final status = (await manager.discover()).single;
+      expect(status.updateTargetVersion(), '1.3.0');
+      final result = await manager.update(status);
+      expect(result.outcome, HarnessUpdateOutcome.skipped);
+      expect(result.message, contains('cannot pin'));
+      expect(
+        runner.calls.where((call) => call.contains('update --self')),
+        isEmpty,
+      );
     });
 
     test('a release newer than npm latest is never eligible', () {

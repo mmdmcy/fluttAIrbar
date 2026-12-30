@@ -163,10 +163,14 @@ class HarnessRelease {
     return !published.isAfter(reference.subtract(minimumAge));
   }
 
-  String get ageLabel {
+  String get ageLabel => ageLabelAt();
+
+  String ageLabelAt({DateTime? now}) {
     final published = publishedAt;
     if (published == null) return 'release age unavailable';
-    final elapsed = DateTime.now().toUtc().difference(published.toUtc());
+    final elapsed = (now ?? DateTime.now()).toUtc().difference(
+      published.toUtc(),
+    );
     if (elapsed.isNegative) return 'release is dated in the future';
     final days = elapsed.inDays;
     if (days == 0) return 'released today';
@@ -189,6 +193,7 @@ class HarnessStatus {
     this.installSource,
     this.additionalExecutableVersions = const {},
     this.otherCopies = const [],
+    this.checkedAt,
   });
 
   final HarnessDefinition definition;
@@ -213,6 +218,9 @@ class HarnessStatus {
   /// that is not the one PATH runs: a self-updater that installs through npm
   /// writes there while the binary that runs lives elsewhere. Reported only.
   final List<HarnessCopy> otherCopies;
+
+  /// Reference time used when discovery evaluated release-age eligibility.
+  final DateTime? checkedAt;
 
   HarnessUpdateSource get updateSource =>
       installSource ?? definition.updateSource;
@@ -277,7 +285,7 @@ class HarnessStatus {
   bool ageGateSatisfied({DateTime? now}) {
     if (!requiresReleaseAge) return true;
     if (eligibleUpdateAvailable) return true;
-    return release?.ageGateSatisfied(now: now) ?? false;
+    return release?.ageGateSatisfied(now: now ?? checkedAt) ?? false;
   }
 }
 
