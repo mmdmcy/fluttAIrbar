@@ -117,7 +117,9 @@ class ChatGptWhamClient {
     );
 
     if (response.statusCode != 200) {
-      return (credits: <ResetCredit>[], availableCount: 0);
+      throw StateError(
+        'Reset credits request failed with HTTP ${response.statusCode}',
+      );
     }
 
     final data = jsonDecode(response.body) as Map<String, dynamic>;

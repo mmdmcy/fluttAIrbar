@@ -36,6 +36,25 @@ class UsageSettingsPanel extends StatelessWidget {
             'saved locally.',
             style: theme.textTheme.bodySmall,
           ),
+          if (store.globalError != null) ...[
+            const SizedBox(height: 10),
+            Semantics(
+              liveRegion: true,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  store.globalError!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onErrorContainer,
+                  ),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 18),
           Text(
             'Usage providers',
@@ -286,6 +305,7 @@ class _CodexShortcutSection extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Install Codex shortcuts?'),
         content: Text(
           'This writes two executable files to ${status.installDirectory}. '
@@ -312,6 +332,7 @@ class _CodexShortcutSection extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Uninstall Codex shortcuts?'),
         content: const Text(
           'This removes only the shortcut files managed by fluttAIrbar and '

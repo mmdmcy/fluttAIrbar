@@ -7,11 +7,13 @@ class UsageMeter extends StatelessWidget {
     super.key,
     required this.label,
     required this.window,
+    this.provider,
     this.compact = false,
   });
 
   final String label;
   final RateWindow? window;
+  final String? provider;
   final bool compact;
 
   @override
@@ -30,7 +32,7 @@ class UsageMeter extends StatelessWidget {
             Text(
               'n/a',
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
               ),
             ),
           ],
@@ -40,12 +42,23 @@ class UsageMeter extends StatelessWidget {
 
     final used = window!.usedPercent;
     final left = (100 - used).clamp(0.0, 100.0);
+    final amber = theme.brightness == Brightness.dark
+        ? const Color(0xFFD97706)
+        : const Color(0xFF975000);
     // Color by how little remains (emptying bar = worse).
     final color = left <= 10
         ? theme.colorScheme.error
         : left <= 30
-            ? const Color(0xFFD97706)
-            : theme.colorScheme.primary;
+        ? amber
+        : theme.colorScheme.primary;
+    final statusTag = left <= 10
+        ? 'Critical'
+        : left <= 30
+        ? 'Low'
+        : null;
+    final semanticLabel = provider == null
+        ? '$label remaining'
+        : '$provider $label remaining';
 
     return Padding(
       padding: EdgeInsets.symmetric(vertical: compact ? 3 : 8),
@@ -64,14 +77,19 @@ class UsageMeter extends StatelessWidget {
                 ),
               ),
               Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(
-                    // Filled = remaining; grey track = already used.
-                    value: (left / 100).clamp(0.0, 1.0),
-                    minHeight: compact ? 7 : 10,
-                    backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                    color: color,
+                child: Semantics(
+                  label: semanticLabel,
+                  value: '${left.round()}% left',
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      // Filled = remaining; grey track = already used.
+                      value: (left / 100).clamp(0.0, 1.0),
+                      minHeight: compact ? 7 : 10,
+                      backgroundColor:
+                          theme.colorScheme.surfaceContainerHighest,
+                      color: color,
+                    ),
                   ),
                 ),
               ),
@@ -92,9 +110,12 @@ class UsageMeter extends StatelessWidget {
           Padding(
             padding: EdgeInsets.only(left: labelWidth, top: 2),
             child: Text(
-              '${used.round()}% used · resets ${window!.resetDescription}',
+              '${statusTag != null ? '$statusTag · ' : ''}${used.round()}% used · resets ${window!.resetDescription}',
               style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                color: statusTag != null
+                    ? color
+                    : theme.colorScheme.onSurface.withValues(alpha: 0.68),
+                fontWeight: statusTag != null ? FontWeight.w600 : null,
               ),
             ),
           ),

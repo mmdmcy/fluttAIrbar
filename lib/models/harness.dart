@@ -280,6 +280,9 @@ class HarnessStatus {
       definition.npmPackage != null &&
       definition.daemonVersionArgs != null;
 
+  /// True when this harness can either be updated or synced to its daemon.
+  bool get hasUpdateAction => updateCandidate || daemonSyncCandidate;
+
   /// True when the update on offer respects the release-age gate: a release
   /// newer than the installed one is old enough, or the latest release is.
   bool ageGateSatisfied({DateTime? now}) {

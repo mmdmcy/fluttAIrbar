@@ -183,6 +183,7 @@ class CodexUsage {
     this.allowed = true,
     this.resetCredits = const [],
     this.availableResetCount = 0,
+    this.resetCreditsUnavailable = false,
     this.fetchedAt,
     this.error,
     this.state = UsageState.ok,
@@ -201,6 +202,7 @@ class CodexUsage {
   final bool allowed;
   final List<ResetCredit> resetCredits;
   final int availableResetCount;
+  final bool resetCreditsUnavailable;
   final DateTime? fetchedAt;
   final String? error;
   final UsageState state;
@@ -210,6 +212,7 @@ class CodexUsage {
   CodexUsage copyWith({
     List<ResetCredit>? resetCredits,
     int? availableResetCount,
+    bool? resetCreditsUnavailable,
     String? error,
     UsageState? state,
   }) {
@@ -227,6 +230,8 @@ class CodexUsage {
       allowed: allowed,
       resetCredits: resetCredits ?? this.resetCredits,
       availableResetCount: availableResetCount ?? this.availableResetCount,
+      resetCreditsUnavailable:
+          resetCreditsUnavailable ?? this.resetCreditsUnavailable,
       fetchedAt: fetchedAt,
       error: error,
       state: state ?? this.state,

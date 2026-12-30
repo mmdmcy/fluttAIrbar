@@ -206,8 +206,7 @@ class HarnessManager {
     final results = <HarnessUpdateResult>[];
     for (final status in statuses.where(
       (status) =>
-          status.updateCandidate ||
-          status.daemonSyncCandidate ||
+          status.hasUpdateAction ||
           (includeStatusOnly && status.definition.statusOutput),
     )) {
       onStart?.call(status);

@@ -148,6 +148,26 @@ class CodexCapabilityStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  void reportPackToggle(
+    String packName, {
+    required bool enabled,
+    required List<String> succeeded,
+    required List<String> failed,
+  }) {
+    final action = enabled ? 'enabled' : 'disabled';
+    if (failed.isEmpty) {
+      _statusMessage =
+          '$packName: $action ${succeeded.length} setting${succeeded.length == 1 ? '' : 's'}. Restart Codex manually when it is idle.';
+    } else if (succeeded.isEmpty) {
+      _statusMessage =
+          '$packName: failed to update ${failed.join(', ')}. Refresh and retry.';
+    } else {
+      _statusMessage =
+          '$packName: $action ${succeeded.join(', ')}; failed ${failed.join(', ')}. Refresh to verify state.';
+    }
+    notifyListeners();
+  }
+
   CodexCapabilitySnapshot _applyPending(CodexCapabilitySnapshot snapshot) {
     final packs = <CodexCapabilityPackStatus>[];
     for (final pack in snapshot.packs) {

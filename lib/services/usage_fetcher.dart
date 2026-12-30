@@ -57,8 +57,11 @@ class UsageFetcher {
           usage = usage.copyWith(
             resetCredits: resets.credits,
             availableResetCount: resets.availableCount,
+            resetCreditsUnavailable: false,
           );
-        } catch (_) {}
+        } catch (_) {
+          usage = usage.copyWith(resetCreditsUnavailable: true);
+        }
       }
       return stale ? usage.copyWith(state: UsageState.stale) : usage;
     } on Object catch (error) {

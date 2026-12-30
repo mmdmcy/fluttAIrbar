@@ -62,8 +62,7 @@ class _PanelPageState extends State<PanelPage> {
         final refreshDisabled = showingHarnesses
             ? widget.harnessStore.loading || widget.harnessStore.updating
             : showingCapabilities
-            ? widget.codexCapabilityStore.loading ||
-                  widget.codexCapabilityStore.mutating
+            ? widget.codexCapabilityStore.busy
             : showingSettings
             ? true
             : widget.store.loading || widget.store.redeeming;
@@ -140,6 +139,7 @@ class _PanelPageState extends State<PanelPage> {
                             usage: snap.codex,
                             loading: widget.store.loading,
                             redeeming: widget.store.redeeming,
+                            onRetryResets: () => widget.store.refresh(force: true),
                             onRedeem: (credit) =>
                                 _confirmRedeem(context, credit),
                           ),
@@ -165,7 +165,7 @@ class _PanelPageState extends State<PanelPage> {
                   Text(
                     'Local auth only · resets need double confirm',
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
                     ),
                   ),
                 ],
@@ -193,6 +193,7 @@ class _PanelPageState extends State<PanelPage> {
     final first = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Use a reset?'),
         content: Text(
           'This spends one banked Codex reset '
@@ -216,6 +217,7 @@ class _PanelPageState extends State<PanelPage> {
     final second = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(
           'Confirm redeem',
           style: TextStyle(color: theme.colorScheme.error),
@@ -244,15 +246,12 @@ class _PanelPageState extends State<PanelPage> {
     final result = await widget.store.redeemResetCredit(credit.id);
     if (!context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          result.ok
-              ? 'Reset redeemed · usage refreshed'
-              : 'Redeem failed: ${result.code}',
-        ),
-      ),
-    );
+    final message = result.ok
+        ? 'Reset redeemed · usage refreshed'
+        : result.code == 'uncertain'
+        ? 'Redeem status uncertain · refresh and check resets before retrying'
+        : 'Redeem failed: ${result.code}';
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
@@ -311,11 +310,14 @@ class _Header extends StatelessWidget {
         Expanded(
           child: Row(
             children: [
-              Text(
-                'fluttAIrbar',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.3,
+              Flexible(
+                child: Text(
+                  'fluttAIrbar',
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                  ),
                 ),
               ),
               if (updated.isNotEmpty) ...[
@@ -323,7 +325,7 @@ class _Header extends StatelessWidget {
                 Text(
                   updated,
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
                   ),
                 ),
               ],
@@ -406,12 +408,14 @@ class _CodexBlock extends StatelessWidget {
     required this.usage,
     required this.loading,
     required this.redeeming,
+    required this.onRetryResets,
     required this.onRedeem,
   });
 
   final CodexUsage? usage;
   final bool loading;
   final bool redeeming;
+  final VoidCallback onRetryResets;
   final ValueChanged<ResetCredit> onRedeem;
 
   @override
@@ -439,18 +443,20 @@ class _CodexBlock extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
             ),
           ),
           // Show only windows that exist (weekly-only plans skip 5h).
           if (usage!.primary != null)
             UsageMeter(
+              provider: 'Codex',
               label: usage!.primary!.label ?? '5h',
               window: usage!.primary,
               compact: true,
             ),
           if (usage!.secondary != null)
             UsageMeter(
+              provider: 'Codex',
               label: usage!.secondary!.label ?? 'Weekly',
               window: usage!.secondary,
               compact: true,
@@ -459,11 +465,17 @@ class _CodexBlock extends StatelessWidget {
             Text(
               'No rate windows',
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
               ),
             ),
           const SizedBox(height: 6),
-          _ResetsRow(usage: usage!, redeeming: redeeming, onRedeem: onRedeem),
+          _ResetsRow(
+            usage: usage!,
+            loading: loading,
+            redeeming: redeeming,
+            onRetry: onRetryResets,
+            onRedeem: onRedeem,
+          ),
         ],
       ],
     );
@@ -473,18 +485,23 @@ class _CodexBlock extends StatelessWidget {
 class _ResetsRow extends StatelessWidget {
   const _ResetsRow({
     required this.usage,
+    required this.loading,
     required this.redeeming,
+    required this.onRetry,
     required this.onRedeem,
   });
 
   final CodexUsage usage;
+  final bool loading;
   final bool redeeming;
+  final VoidCallback onRetry;
   final ValueChanged<ResetCredit> onRedeem;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final credits = usage.resetCredits;
+    final unavailable = usage.resetCreditsUnavailable;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
@@ -497,19 +514,48 @@ class _ResetsRow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Resets · ${usage.availableResetCount} available',
-            style: theme.textTheme.labelLarge?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  unavailable
+                      ? 'Resets · Unavailable'
+                      : 'Resets · ${usage.availableResetCount} available',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (unavailable)
+                TextButton(
+                  onPressed: loading || redeeming ? null : onRetry,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(44, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Retry'),
+                ),
+            ],
           ),
-          if (credits.isEmpty)
+          if (unavailable)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Could not load banked resets right now.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
+                ),
+              ),
+            )
+          else if (credits.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 'None banked',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
                 ),
               ),
             )
@@ -533,7 +579,7 @@ class _ResetsRow extends StatelessWidget {
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: const Size(0, 28),
+                        minimumSize: const Size(44, 36),
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                       child: const Text('Use'),
@@ -597,11 +643,12 @@ class _ClaudeBlock extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
               ),
             ),
           for (final window in usage.windows)
             UsageMeter(
+              provider: 'Claude',
               label: _meterLabel(window),
               window: window,
               compact: true,
@@ -610,7 +657,7 @@ class _ClaudeBlock extends StatelessWidget {
             Text(
               'No rate windows',
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
               ),
             ),
         ],
@@ -666,10 +713,11 @@ class _CursorBlock extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
               ),
             ),
           UsageMeter(
+            provider: 'Cursor',
             label: 'Plan',
             compact: true,
             window: usage!.usedPercent != null

@@ -130,9 +130,7 @@ class HarnessPanel extends StatelessWidget {
     );
   }
 
-  bool _hasUpdateAction(HarnessStatus status) {
-    return status.updateCandidate || status.daemonSyncCandidate;
-  }
+  bool _hasUpdateAction(HarnessStatus status) => status.hasUpdateAction;
 
   String _progressText() {
     if (store.updateCompleted >= store.updateTotal) {
@@ -160,6 +158,7 @@ class HarnessPanel extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Update AI harnesses?'),
         content: Text(
           'This checks and updates the ${candidates.length} harnesses with '
@@ -270,8 +269,7 @@ class _HarnessStatusList extends StatelessWidget {
     return ListView(children: children);
   }
 
-  bool _hasUpdateAction(HarnessStatus status) =>
-      status.updateCandidate || status.daemonSyncCandidate;
+  bool _hasUpdateAction(HarnessStatus status) => status.hasUpdateAction;
 }
 
 class _HarnessSectionHeader extends StatelessWidget {
@@ -292,7 +290,7 @@ class _HarnessSectionHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final color = emphasized
         ? theme.colorScheme.primary
-        : theme.colorScheme.onSurface.withValues(alpha: 0.55);
+        : theme.colorScheme.onSurface.withValues(alpha: 0.68);
     return Padding(
       padding: EdgeInsets.only(top: first ? 0 : 8, bottom: 5),
       child: Row(
@@ -473,7 +471,9 @@ class _HarnessCard extends StatelessWidget {
                       : 'Background daemon ${status.daemonVersion} · matches '
                             'the installed CLI',
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: status.daemonAhead ? const Color(0xFFD97706) : null,
+                    color: status.daemonAhead
+                        ? _warningAmber(theme)
+                        : null,
                   ),
                 ),
               ),
@@ -541,24 +541,24 @@ class _HarnessCard extends StatelessWidget {
       case HarnessUpdatePhase.upToDate:
         return theme.colorScheme.tertiary;
       case HarnessUpdatePhase.skipped:
-        return const Color(0xFFD97706);
+        return _warningAmber(theme);
       case HarnessUpdatePhase.failed:
         return theme.colorScheme.error;
       case HarnessUpdatePhase.idle:
         break;
     }
     if (!status.installed) {
-      return theme.colorScheme.onSurface.withValues(alpha: 0.5);
+      return theme.colorScheme.onSurface.withValues(alpha: 0.68);
     }
     if (status.daemonAhead) {
-      return const Color(0xFFD97706);
+      return _warningAmber(theme);
     }
     if (status.updateAvailable &&
         status.requiresReleaseAge &&
         !status.ageGateSatisfied()) {
-      return const Color(0xFFD97706);
+      return _warningAmber(theme);
     }
-    return theme.colorScheme.onSurface.withValues(alpha: 0.62);
+    return theme.colorScheme.onSurface.withValues(alpha: 0.68);
   }
 }
 
@@ -625,7 +625,7 @@ class _UpdateButton extends StatelessWidget {
       case HarnessUpdatePhase.skipped:
         return const _OperationLabel(label: 'Skipped');
       case HarnessUpdatePhase.failed:
-        if (!status.updateCandidate || store.loading || store.updating) {
+        if (!status.hasUpdateAction || store.loading || store.updating) {
           return const _OperationLabel(label: 'Failed');
         }
         retry = true;
@@ -691,6 +691,7 @@ class _UpdateButton extends StatelessWidget {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
+          scrollable: true,
           title: Text('Update ${status.definition.displayName} now?'),
           content: Text(
             'The newer ${release.latestVersion} release is ${release.ageLabel} '
@@ -720,6 +721,7 @@ class _UpdateButton extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: Text(
           'Sync ${status.definition.displayName} to its background daemon?',
         ),
@@ -757,7 +759,7 @@ class _OperationLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = Theme.of(
       context,
-    ).colorScheme.onSurface.withValues(alpha: 0.6);
+    ).colorScheme.onSurface.withValues(alpha: 0.68);
     return Padding(
       padding: const EdgeInsets.only(right: 10),
       child: Row(
@@ -826,7 +828,7 @@ class _ConfigRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: theme.colorScheme.onSurface.withValues(
-                        alpha: 0.62,
+                        alpha: 0.68,
                       ),
                     ),
                   ),
@@ -846,4 +848,10 @@ class _ConfigRow extends StatelessWidget {
       ),
     );
   }
+}
+
+Color _warningAmber(ThemeData theme) {
+  return theme.brightness == Brightness.dark
+      ? const Color(0xFFD97706)
+      : const Color(0xFF975000);
 }

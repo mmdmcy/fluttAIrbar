@@ -70,7 +70,7 @@ class HarnessStore extends ChangeNotifier {
   }) async {
     if (_loading || _updating) return null;
     final candidates = _statuses
-        .where((status) => status.updateCandidate)
+        .where((status) => status.hasUpdateAction)
         .toList();
     if (candidates.isEmpty) return const HarnessUpdateReport([]);
 

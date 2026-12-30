@@ -52,6 +52,7 @@ class UsageStore extends ChangeNotifier {
   AppSnapshot _snapshot = const AppSnapshot();
   bool _loading = false;
   bool _redeeming = false;
+  int _refreshGeneration = 0;
   bool _cursorEnabled;
   bool _claudeEnabled;
   bool _codexAuthRefreshEnabled;
@@ -155,6 +156,7 @@ class UsageStore extends ChangeNotifier {
 
   Future<void> refresh({bool force = false}) async {
     if (_loading && !force) return;
+    final generation = ++_refreshGeneration;
     _loading = true;
     _globalError = null;
     notifyListeners();
@@ -164,12 +166,16 @@ class UsageStore extends ChangeNotifier {
       _claudeEnabled ? _fetcher.claude() : Future.value(null),
       _cursorEnabled ? _fetcher.cursor() : Future.value(null),
     ]);
+    // Ignore stale responses superseded by a newer forced refresh.
+    if (generation != _refreshGeneration) return;
     final codex = results[0] as CodexUsage;
     if (codex.state == UsageState.stale) {
       _statusMessage =
           'Codex session is older than '
           '${CodexCliAuthStore.staleAfterDays} days; run `codex` to renew '
           'it, or allow refresh in Settings.';
+    } else if (!_redeeming) {
+      _statusMessage = null;
     }
 
     _snapshot = AppSnapshot(
@@ -214,6 +220,17 @@ class UsageStore extends ChangeNotifier {
       }
       await refresh(force: true);
       return result;
+    } on Object catch (_) {
+      _statusMessage =
+          'Could not confirm whether the reset was redeemed. Check your '
+          'remaining resets before trying again.';
+      await refresh(force: true);
+      return const ConsumeResetResult(
+        ok: false,
+        code: 'uncertain',
+        statusCode: 0,
+        redeemRequestId: '',
+      );
     } finally {
       _redeeming = false;
       notifyListeners();

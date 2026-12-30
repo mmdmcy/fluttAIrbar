@@ -44,7 +44,7 @@ class CodexCapabilityPanel extends StatelessWidget {
           'user folder. Only change these controls while Codex is idle. '
           'fluttAIrbar never restarts or interrupts Codex.',
           style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.62),
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
           ),
         ),
         const SizedBox(height: 8),
@@ -145,12 +145,27 @@ class _PackCard extends StatelessWidget {
           'This updates ${installed.length} Codex setting${installed.length == 1 ? '' : 's'} in ${store.snapshot.configPath}. Do this only while Codex is idle. fluttAIrbar will not restart it. You must restart Codex manually after the change.',
     );
     if (confirmed != true || !context.mounted) return;
+    final succeeded = <String>[];
+    final failed = <String>[];
     for (final component in installed) {
       final alreadyRequested = component.pendingEnabled ?? component.enabled;
       if (alreadyRequested == enabled) {
         continue;
       }
-      await store.setEnabled(component.definition.id, enabled);
+      final ok = await store.setEnabled(component.definition.id, enabled);
+      if (ok) {
+        succeeded.add(component.definition.displayName);
+      } else {
+        failed.add(component.definition.displayName);
+      }
+    }
+    if (failed.isNotEmpty || succeeded.length > 1) {
+      store.reportPackToggle(
+        pack.definition.displayName,
+        enabled: enabled,
+        succeeded: succeeded,
+        failed: failed,
+      );
     }
   }
 }
@@ -355,6 +370,7 @@ Future<bool?> _confirm(
   return showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
+      scrollable: true,
       title: Text(title),
       content: Text(content),
       actions: [

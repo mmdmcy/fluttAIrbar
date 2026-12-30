@@ -49,7 +49,7 @@ class TrayController with TrayListener, WindowListener {
       await trayManager.setIcon(iconPath);
       // setToolTip is not implemented on Linux tray_manager — ignore failures.
       await _safeTray(() => trayManager.setToolTip('fluttAIrbar'));
-      await _rebuildMenu();
+      await _rebuildMenu(rethrowOnError: true);
       _trayReady = true;
     } catch (e) {
       stderr.writeln('fluttAIrbar: tray unavailable: $e');
@@ -86,7 +86,7 @@ class TrayController with TrayListener, WindowListener {
     await _safeTray(() => trayManager.setTitle(store.snapshot.trayTitle));
   }
 
-  Future<void> _rebuildMenu() async {
+  Future<void> _rebuildMenu({bool rethrowOnError = false}) async {
     if (!_trayReady && !_initialized) return;
     final snap = store.snapshot;
     final cursorPct = snap.cursor?.usedPercent;
@@ -139,7 +139,10 @@ class TrayController with TrayListener, WindowListener {
           ],
         ),
       );
-    } catch (_) {}
+    } catch (e) {
+      if (rethrowOnError) rethrow;
+      stderr.writeln('fluttAIrbar: tray menu update failed: $e');
+    }
   }
 
   Future<void> showPanel() async {
