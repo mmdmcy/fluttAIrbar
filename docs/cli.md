@@ -153,9 +153,11 @@ agent `linked`, `via DIR` (linked in another folder the agent reads), `copy`,
 `link -> TARGET`, `off` or `missing`, with how many sessions of the last 30
 days loaded it (from Claude Code, Codex, Pi and Antigravity history) and what keeps an
 agent from seeing it (a SKILL.md without a header, name or description).
-`install` links skills, and with `--all` the shared instructions file as each
-agent's own (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, ...), but refuses to
-link a file that is not there. Nothing is overwritten: a folder or file in the
+`install` links skills, and with `--all` also links the shared instructions file as each
+agent's own (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, ...) while removing
+symlinks pointing into registered collections for skills switched `off` or
+retired (missing `SKILL.md` or dangling); real folders and external links are
+untouched, and it refuses to link a missing instructions file. Nothing is overwritten: a folder or file in the
 way is moved to `~/.local/share/fluttairbar/retired/` only with `--replace`.
 `off` removes one agent's link (never a copy, never the skill) and keeps the
 skill out of `install --all`; `on` links it again. `add` registers a folder,
