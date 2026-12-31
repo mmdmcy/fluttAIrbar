@@ -8,7 +8,8 @@ It never asks for a password or signs in. It reads the local CLI sessions only. 
 ## Layout
 
 - `lib/`: The app: tray and panel, the usage providers, the CLI sessions and auth readers, harness and skill management.
-- `tool/`: `fluttairbar_cli.dart` (the `fluttairbar-cli` command), `install_linux.sh`, `smoke_codex.dart`, `update_harnesses.dart`.
+- `cli/`: Pure-Go `fluttairbar-cli` (stdlib only, zero third-party deps), cross-compiles to Linux, macOS, and Windows from any host.
+- `tool/`: `fluttairbar_cli.dart` (Dart entrypoint), `install_linux.sh`, `smoke_codex.dart`, `update_harnesses.dart`.
 - `test/`: Unit tests.
 - `assets/`: Tray and app icons.
 - `docs/`: [Features](docs/features.md), [authentication](docs/auth.md), [run and install](docs/run.md), [harness updates](docs/harness-updates.md), [command line](docs/cli.md), [privacy and platforms](docs/privacy-and-platforms.md), and [the harness runbooks](docs/harnesses/README.md).
@@ -19,6 +20,9 @@ It never asks for a password or signs in. It reads the local CLI sessions only. 
 
 | Check                                     | Linux | macOS | Windows |
 |-------------------------------------------|-------|-------|---------|
+| `go test ./...` (`cli/`)                  | Y     | N     | N       |
+| `GOOS=darwin GOARCH=arm64 go build` (`cli/`) | Y  | Y     | -       |
+| `GOOS=windows GOARCH=amd64 go build` (`cli/`) | Y | -     | Y       |
 | `flutter analyze`                         | Y     | N     | N       |
 | `flutter test` (192 tests)                | Y     | N     | N       |
 | `dart run tool/fluttairbar_cli.dart --help` | Y   | N     | N       |
@@ -30,10 +34,19 @@ N: not run there. `-`: not a target of that check.
 
 ## Use
 
+Build the standalone command-line tool (no Flutter or Dart needed):
+
+```sh
+cd cli
+go build -o ~/.local/bin/fluttairbar-cli ./cmd/fluttairbar-cli
+fluttairbar-cli usage
+```
+
+Run the desktop tray app:
+
 ```sh
 flutter pub get
 flutter run -d linux
-dart run tool/fluttairbar_cli.dart usage
 ```
 
 `tool/install_linux.sh` installs the Linux bundle and `fluttairbar-cli`. The run and install steps for each system are in [docs/run.md](docs/run.md). The command line is in [docs/cli.md](docs/cli.md).

@@ -4,20 +4,22 @@ Contents: [Linux project sessions](#linux-project-sessions) · [Agent management
 
 `fluttairbar-cli` reports the harnesses and usage, and manages skills and hooks for each coding agent.
 
-`fluttairbar-cli` is the headless command-line tool. It imports no Flutter
-code, so the compiled binary runs on servers and over SSH without Flutter or
-Dart, and it is what fleet tools call. Building it needs the Flutter SDK
-(which brings `dart`), because this package depends on Flutter and plain
-`dart pub get` cannot resolve it. Build it once:
+`fluttairbar-cli` is the headless command-line tool. It is implemented in pure
+Go (`cli/`, standard library only, `CGO_ENABLED=0`), so a single host builds
+static binaries for Linux, macOS, and Windows without Flutter or Dart on target
+devices, and it is what fleet tools call. Build it with Go:
 
 ```bash
-flutter pub get
-dart compile exe tool/fluttairbar_cli.dart -o ~/.local/bin/fluttairbar-cli
-# or, without compiling:
-dart run tool/fluttairbar_cli.dart --help
+cd cli
+CGO_ENABLED=0 go build -trimpath -o ~/.local/bin/fluttairbar-cli ./cmd/fluttairbar-cli
+# Cross-compile for macOS (Apple Silicon) or Windows:
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o fluttairbar-cli-darwin-arm64 ./cmd/fluttairbar-cli
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o fluttairbar-cli-windows-amd64.exe ./cmd/fluttairbar-cli
 ```
 
-`tool/install_linux.sh` compiles it too.
+The Dart entrypoint (`dart run tool/fluttairbar_cli.dart`) stays in the repo
+for the Flutter desktop app's shared tests and Linux tray installer
+(`tool/install_linux.sh`).
 
 For AI agents, [`skills/fluttairbar/SKILL.md`](../skills/fluttairbar/SKILL.md) is
 an [Agent Skill](https://agentskills.io) that tells any coding agent (Claude
@@ -242,12 +244,11 @@ path = "/srv/backups/old-sessions"
 
 `copy` reaches the other device with `ssh -o BatchMode=yes NAME`;
 `--rsh NAME=COMMAND` and `--host NAME=USER@HOST` change that per device, and
-`--bwlimit KBPS` caps the upload when the settings set no cap. A device
-fluttairbar-cli has no build for (Dart compiles only for the system it runs
-on) can still be in a pair: `--pack NAME=COMMAND` names a shell command that
-packs there when fluttairbar-cli is not installed on it; it must write the
-same slim copy to `~/Backups/conversations/NAME` and print a JSON report with
-a `schema_version`. The status
+`--bwlimit KBPS` caps the upload when the settings set no cap. When a device
+does not have `fluttairbar-cli` installed yet, `--pack NAME=COMMAND` names a
+fallback shell command that packs there; it must write the same slim copy to
+`~/Backups/conversations/NAME` and print a JSON report with a
+`schema_version`. The status
 (`fluttairbar.conversations.v1`) lists the copies held here, the last copy in
 each direction and, in `behind`, each direction that keeps failing with for
 how many days. To copy every night, run `fluttairbar-cli conversations copy`
