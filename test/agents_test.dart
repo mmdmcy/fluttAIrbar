@@ -706,6 +706,86 @@ loaded = 'Base directory for this skill: [^"\\]*'
     });
 
     test(
+      'install --all removes retired, dangling, and switched-off collection links without touching copies or external links',
+      () async {
+        // Initial install links notetaker + safe-yeet on codex.
+        final (initCode, _) = await cli([
+          'install',
+          '--all',
+          '--agent',
+          'codex',
+          '-y',
+        ]);
+        expect(initCode, 0);
+        // 1. Retire notetaker by removing its SKILL.md (folder still exists).
+        File('$collection/notetaker/SKILL.md').deleteSync();
+        // 2. Add a dangling symlink pointing into the collection.
+        Link('${root.path}/.codex/skills/deleted-skill')
+            .createSync('$collection/deleted-skill');
+        // 3. Switch safe-yeet off in settings while its symlink is still there.
+        final current = SkillSettings.parse(store.read());
+        current.off['codex'] = ['safe-yeet'];
+        store.write(current.toToml());
+        // 4. Add a custom external symlink and a real directory copy (must stay).
+        final external = Directory('${root.path}/elsewhere/custom-skill')
+          ..createSync(recursive: true);
+        File('${external.path}/SKILL.md')
+            .writeAsStringSync('---\nname: custom-skill\n---\n');
+        Link('${root.path}/.codex/skills/custom-skill')
+            .createSync(external.path);
+        writeSkill('${root.path}/.codex/skills', 'local-copy');
+
+        // Also add a new active skill so link + unlink work together.
+        writeSkill(collection, 'fresh-skill');
+
+        final (code, done) = await cli([
+          'install',
+          '--all',
+          '--agent',
+          'codex',
+          '-y',
+        ]);
+        expect(code, 0);
+        expect(done['linked'], 1);
+        expect(done['unlinked'], 3);
+        expect(
+          FileSystemEntity.isLinkSync('${root.path}/.codex/skills/fresh-skill'),
+          isTrue,
+        );
+        expect(
+          FileSystemEntity.typeSync(
+            '${root.path}/.codex/skills/notetaker',
+            followLinks: false,
+          ),
+          FileSystemEntityType.notFound,
+        );
+        expect(
+          FileSystemEntity.typeSync(
+            '${root.path}/.codex/skills/deleted-skill',
+            followLinks: false,
+          ),
+          FileSystemEntityType.notFound,
+        );
+        expect(
+          FileSystemEntity.typeSync(
+            '${root.path}/.codex/skills/safe-yeet',
+            followLinks: false,
+          ),
+          FileSystemEntityType.notFound,
+        );
+        // External symlink and local copy remain untouched.
+        expect(
+          FileSystemEntity.isLinkSync('${root.path}/.codex/skills/custom-skill'),
+          isTrue,
+        );
+        expect(
+          Directory('${root.path}/.codex/skills/local-copy').existsSync(),
+          isTrue,
+        );
+      },
+    );
+
+    test(
       'install refuses to link instructions that are not on the device',
       () async {
         File('${root.path}/Documents/team/agents/AGENTS.md').deleteSync();

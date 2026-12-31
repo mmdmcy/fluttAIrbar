@@ -521,7 +521,7 @@ class Step {
   final String agent;
   final String skill;
 
-  /// `link` or `replace`.
+  /// `link`, `replace` or `unlink`.
   final String action;
   final String target;
   final String command;
@@ -556,15 +556,25 @@ class Plan {
   final List<String> refused;
 
   int get replaced => steps.where((step) => step.action == 'replace').length;
+  int get unlinked => steps.where((step) => step.action == 'unlink').length;
 
   String get script => steps.isEmpty
       ? ''
       : 'set -eu\n${steps.map((step) => '{ ${step.command}; } || exit \$?').join('\n')}\necho done\n';
 
   /// The one question before the links are made: the count the list shows,
-  /// replacements named.
-  String get question =>
-      'Make ${steps.length} link(s) on $device${replaced == 0 ? '' : ', $replaced of them in place of a copy (moved to $retiredDir)'}?';
+  /// replacements and removals named.
+  String get question {
+    final made = steps.length - unlinked;
+    if (made == 0 && unlinked > 0) {
+      return 'Remove $unlinked retired or switched-off skill link(s) on $device?';
+    }
+    final parts = <String>[
+      if (replaced > 0) '$replaced of them in place of a copy (moved to $retiredDir)',
+      if (unlinked > 0) 'and remove $unlinked retired or switched-off link(s)',
+    ];
+    return 'Make $made link(s) on $device${parts.isEmpty ? '' : ', ${parts.join(' ')}'}?';
+  }
 
   Map<String, Object?> toJson() => {
     'schema_version': skillsSchema,
@@ -670,7 +680,9 @@ Plan installPlan({
       final link = '$dir/$name';
       final ln =
           'mkdir -p ${shellPath(dir)} && ln -s ${shellPath(target)} ${shellPath(link)}';
-      if (state.startsWith('linked')) {
+      if (all && state.startsWith('linked, but off')) {
+        steps.add(Step(id, name, 'unlink', target, 'rm -f ${shellPath(link)}'));
+      } else if (state.startsWith('linked')) {
         inPlace.add('$id: $name');
       } else if (state.startsWith('via ')) {
         inPlace.add('$id: $name $state');
@@ -699,6 +711,34 @@ Plan installPlan({
           '$id: $name is already there as a $state; add --replace to move it to $retiredDir and link the collection\'s',
         );
       }
+    }
+  }
+  // Retired or dangling symlinks pointing into a registered collection are
+  // cleaned up on `install --all`; real copies and external links stay untouched.
+  if (all) {
+    final colPrefixes = [
+      for (final col in settings.collections)
+        col.endsWith('/') ? col : '$col/',
+    ];
+    final agentDirs = {
+      for (final entry in agents)
+        entry['agent'] as String: entry['dir'] as String,
+    };
+    final others = (report['others'] as List? ?? const [])
+        .cast<Map<String, Object?>>();
+    for (final other in others) {
+      final id = other['agent'] as String;
+      final dir = agentDirs[id];
+      if (dir == null) continue;
+      final kind = other['kind'] as String;
+      if (!kind.startsWith('link -> ') || kind.contains(' in ')) continue;
+      final otherTarget = kind.substring('link -> '.length);
+      if (!colPrefixes.any(otherTarget.startsWith)) continue;
+      final otherName = other['name'] as String;
+      final link = '$dir/$otherName';
+      steps.add(
+        Step(id, otherName, 'unlink', otherTarget, 'rm -f ${shellPath(link)}'),
+      );
     }
   }
   // The shared instructions file, linked as every agent's own, once it is on
@@ -787,6 +827,7 @@ Future<Map<String, Object?>> runPlan(Local local, Plan plan) async {
     'device': plan.device,
     'linked': plan.steps.where((step) => step.action == 'link').length,
     'replaced': plan.replaced,
+    'unlinked': plan.unlinked,
     'output': output,
   };
 }
@@ -1083,11 +1124,14 @@ String textReport(Map<String, Object?> report) {
 }
 
 String textPlan(Plan plan) {
+  final made = plan.steps.length - plan.unlinked;
+  final summary = plan.steps.isEmpty
+      ? '${plan.device}: nothing to link (${plan.skills} skill(s), ${plan.agents} agent(s))'
+      : plan.unlinked == 0
+      ? '${plan.device}: ${plan.steps.length} link(s) to make for ${plan.skills} skill(s) and ${plan.agents} agent(s)'
+      : '${plan.device}: $made link(s) to make, ${plan.unlinked} retired/off link(s) to remove for ${plan.skills} skill(s) and ${plan.agents} agent(s)';
   final lines = <String>[
-    if (plan.steps.isEmpty)
-      '${plan.device}: nothing to link (${plan.skills} skill(s), ${plan.agents} agent(s))'
-    else
-      '${plan.device}: ${plan.steps.length} link(s) to make for ${plan.skills} skill(s) and ${plan.agents} agent(s)',
+    summary,
     for (final step in plan.steps)
       '  ${step.action.padRight(7)} ${step.agent.padRight(8)} ${step.skill.padRight(20)} -> ${step.target}',
     if (plan.inPlace.isNotEmpty) '  already linked: ${plan.inPlace.join(', ')}',
@@ -1098,5 +1142,10 @@ String textPlan(Plan plan) {
 
 String textDone(Map<String, Object?> done) {
   final replaced = done['replaced'] as int;
-  return '${done['device']}: ${(done['linked'] as int) + replaced} skill link(s) made${replaced > 0 ? ', $replaced folder(s) moved to $retiredDir' : ''}';
+  final unlinked = (done['unlinked'] as int?) ?? 0;
+  final made = (done['linked'] as int) + replaced;
+  if (made == 0 && unlinked > 0) {
+    return '${done['device']}: $unlinked retired/off skill link(s) removed';
+  }
+  return '${done['device']}: $made skill link(s) made${replaced > 0 ? ', $replaced folder(s) moved to $retiredDir' : ''}${unlinked > 0 ? ', $unlinked retired/off link(s) removed' : ''}';
 }
