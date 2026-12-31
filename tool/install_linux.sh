@@ -17,6 +17,10 @@ if [ -d "$opt" ]; then cp -a "$opt" "$opt.bak-$(date +%Y%m%d-%H%M%S)"; fi
 mkdir -p "$opt" "$HOME/.local/bin"
 rsync -a --delete "build/linux/$arch/release/bundle/" "$opt/"
 ln -sfn "$opt/fluttairbar" "$HOME/.local/bin/fluttairbar"
-dart compile exe tool/fluttairbar_cli.dart -o "$HOME/.local/bin/fluttairbar-cli.new" >/dev/null
+if command -v go >/dev/null 2>&1 && [ -d cli ]; then
+  (cd cli && CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local go build -trimpath -ldflags='-s -w' -o "$HOME/.local/bin/fluttairbar-cli.new" ./cmd/fluttairbar-cli)
+else
+  dart compile exe tool/fluttairbar_cli.dart -o "$HOME/.local/bin/fluttairbar-cli.new" >/dev/null
+fi
 mv -f "$HOME/.local/bin/fluttairbar-cli.new" "$HOME/.local/bin/fluttairbar-cli"
 echo "installed $opt, ~/.local/bin/fluttairbar and ~/.local/bin/fluttairbar-cli"
