@@ -50,8 +50,10 @@ Commands:
              syncs Codex to its self-updating background daemon.
   isolation  Test synthetic file boundaries offline. Preview unless -y.
              Linux runs Hermes with a mock model. Windows checks a ZCode CLI launch.
-  privacy    Inspect local command paths and privacy flags. On Windows,
-             snapshot desktop apps and TCP counts. --windows-device uses lmice.
+  privacy    Inspect local command paths, privacy flags, and leftover residue
+             from uninstalled AI tools (separating preserved history). On
+             Windows, snapshot desktop apps and TCP counts. --windows-device
+             uses lmice.
   codex-project  Preview or install a Linux profile for codex -p project.
              Start it inside a project. No approvals or shell network access.
   usage      Codex, Claude and Cursor usage windows from the sessions already

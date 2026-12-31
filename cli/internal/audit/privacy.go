@@ -291,6 +291,10 @@ func envMap() map[string]string {
 }
 
 func localPrivacy(env map[string]string) map[string]any {
+	return localPrivacyWithKeychain(env, nil)
+}
+
+func localPrivacyWithKeychain(env map[string]string, keychainFn func() ([]string, bool)) map[string]any {
 	var dirs []string
 	for _, d := range strings.Split(env["PATH"], ":") {
 		if filepath.IsAbs(d) {
@@ -329,6 +333,11 @@ func localPrivacy(env map[string]string) map[string]any {
 		"environment": envFlags,
 		"codex":       codexSettings(env),
 		"commands":    commands,
+		"leftovers": scanLeftovers(leftoverEnv{
+			goos:           runtime.GOOS,
+			env:            env,
+			keychainLabels: keychainFn,
+		}),
 	}
 	if runtime.GOOS == "linux" {
 		snap["desktopVersions"] = map[string]string{
@@ -387,7 +396,11 @@ func tcpCommandList() []string {
 }
 
 func localSnapshot() map[string]any {
-	snap := localPrivacy(envMap())
+	var kcFn func() ([]string, bool)
+	if runtime.GOOS == "darwin" {
+		kcFn = macOSKeychainLabels
+	}
+	snap := localPrivacyWithKeychain(envMap(), kcFn)
 	if runtime.GOOS == "linux" {
 		snap["scope"] = "Local PATH, desktop launcher filename, config and visible established non-loopback TCP by exact process name. Missing attribution is common for scripts."
 		snap["tcpByProcessName"] = "unknown"
@@ -521,6 +534,23 @@ func formatPrivacyText(report map[string]any, sectionOrder []string) string {
 			for _, k := range keys {
 				fmt.Fprintf(&b, "  %s  %d\n", k, m[k])
 			}
+		case LeftoverReport:
+			b.WriteString(key + "\n")
+			if m.Status != "ok" {
+				fmt.Fprintf(&b, "  status  %s\n", m.Status)
+				break
+			}
+			fmt.Fprintf(&b, "  %d leftover(s), %d history item(s)\n", m.LeftoverCount, m.HistoryCount)
+			if m.Keychain == "unavailable" {
+				b.WriteString("  keychain  unavailable\n")
+			}
+			for _, item := range m.Items {
+				meta := item.Type
+				if item.Type == "file" {
+					meta = fmt.Sprintf("file, %s", formatBytes(item.Size))
+				}
+				fmt.Fprintf(&b, "  %-8s  %-15s  %-8s  %s (%s)\n", item.Category, item.Tool, item.Kind, item.Location, meta)
+			}
 		default:
 			fmt.Fprintf(&b, "%v\n", val)
 		}
@@ -547,6 +577,12 @@ func runPrivacy(args []string, out, errOut io.Writer, winProbe func(string) (map
 			return cliutil.WriteError(out, errOut, jsonMode, &cliutil.CliError{
 				Exit:    1,
 				Message: "Privacy snapshot unavailable. Check access and the target platform.",
+			})
+		}
+		if !remote && runtime.GOOS == "windows" {
+			snapshot["leftovers"] = scanLeftovers(leftoverEnv{
+				goos: runtime.GOOS,
+				env:  envMap(),
 			})
 		}
 	} else {
@@ -596,7 +632,7 @@ func runPrivacy(args []string, out, errOut io.Writer, winProbe func(string) (map
 	sectionOrder := []string{
 		"observedAt", "scope", "environment", "codex",
 		"desktopVersions", "desktopSettings", "commands",
-		"tcpByProcessName", "apps", "settings", "review",
+		"tcpByProcessName", "apps", "settings", "leftovers", "review",
 		"limits", "changes",
 	}
 	text := ""

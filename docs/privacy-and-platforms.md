@@ -48,6 +48,30 @@ Compare idle and synthetic-task snapshots after each update. Keep snapshots
 private. Check the inference provider, account controls, retention and plugins
 separately. An unset flag means the auditor did not find an explicit setting.
 
+## Leftover residue scan
+
+`fluttairbar-cli privacy` includes a read-only `leftovers` section in both text
+and JSON output. It checks well-known paths and, on macOS, allowlisted Keychain
+label names left behind by uninstalled or retired AI tools.
+
+- Only items whose matching app or CLI is absent are marked `leftover`.
+- Preserved conversation history (`~/.claude/projects` and
+  `~/.claude/history.jsonl`) is always marked `history` and never flagged as
+  removable residue.
+- Active tools are skipped: for example, `~/.codex`, `~/.local/bin/codex`,
+  `~/.config/cursor`, and the macOS Keychain label `Codex MCP Credentials` are
+  never flagged.
+- Linux checks Claude Desktop/Code, ChatGPT Desktop, Cursor Desktop (uppercase
+  `Cursor` folders only), and Windsurf paths.
+- macOS checks Claude Desktop/Code, ChatGPT Desktop, and Codex Desktop app
+  residue plus Keychain metadata labels (`Claude Code-credentials`,
+  `Claude Safe Storage`, `Claude Key`, `Codex Safe Storage`) via
+  `security dump-keychain` without `-d`.
+- Windows checks `%APPDATA%\Claude` and `%LOCALAPPDATA%\AnthropicClaude` when
+  Claude Desktop is absent.
+- The scan never reads file contents, decrypts secrets, inspects browser or
+  messenger profiles, or emits absolute home directory paths.
+
 ## Other operations
 
 - Tokens stay on your machine; fluttAIrbar does not upload them to any fluttAIrbar server.
