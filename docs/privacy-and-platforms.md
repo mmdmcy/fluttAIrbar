@@ -72,6 +72,37 @@ label names left behind by uninstalled or retired AI tools.
 - The scan never reads file contents, decrypts secrets, inspects browser or
   messenger profiles, or emits absolute home directory paths.
 
+## Project-scoped sandbox wrapper
+
+`fluttairbar-cli wrap` runs an allowlisted AI CLI inside a Linux Bubblewrap
+(`bwrap`) sandbox scoped to one project directory:
+
+```text
+fluttairbar-cli wrap TOOL [--dir DIR] [--no-net] [--pass-env VAR]... [-n] [--json] [-- ARGS...]
+```
+
+- Supported `TOOL` values are `codex`, `agy`, `grok`, `opencode`, `pi`,
+  `cursor-agent`, and `shell`.
+- `wrap` resolves `--dir` (default: current directory) with symlink evaluation
+  and refuses `/`, `$HOME`, ancestors of `$HOME`, and hidden dot-directories
+  directly under `$HOME`.
+- The sandbox unshares the PID namespace, dies with its parent, starts a new
+  session, and replaces `$HOME` with an empty in-memory `tmpfs`.
+- Only the selected project directory and that tool's own allowlisted state
+  directories are mounted read-write.
+  System paths and `~/.local/bin`, `~/.local/lib`, and `~/.gitconfig` are
+  mounted read-only when present.
+  When a tool binary (or its `node` interpreter) resolves through a symlink
+  inside `$HOME`, that specific runtime directory is mounted read-only.
+- `--clearenv` strips host environment variables except a safe baseline
+  (`HOME`, `USER`, `LOGNAME`, `TERM`, `COLORTERM`, `LANG`, `LC_*`, `PATH`,
+  `TMPDIR=/tmp`, `DO_NOT_TRACK=1`) plus explicit `--pass-env VAR` entries.
+- `--no-net` adds `--unshare-net` to disable network access inside the sandbox.
+- `-n` prints the plan (or `fluttairbar.wrap.v1` JSON with `--json`) without
+  running `bwrap` and redacts `--pass-env` values as `<env>`.
+- Execution requires Linux `bwrap`.
+  On macOS and Windows, `wrap` exits non-zero unless `-n` is passed.
+
 ## Other operations
 
 - Tokens stay on your machine; fluttAIrbar does not upload them to any fluttAIrbar server.

@@ -27,6 +27,7 @@ Usage:
   fluttairbar-cli privacy [--windows-device NAME] [--compare FILE.json] [--json]
   fluttairbar-cli isolation [--windows-device NAME] [-n|-y] [--json]
   fluttairbar-cli codex-project [-n|-y]
+  fluttairbar-cli wrap TOOL [--dir DIR] [--no-net] [--pass-env VAR]... [-n] [--json] [-- ARGS...]
   fluttairbar-cli usage [--json]
   fluttairbar-cli skills [settings] [--json]
   fluttairbar-cli skills install (SKILL... | --all) [--agent ID] [--replace] [-y|-n]
@@ -56,6 +57,11 @@ Commands:
              uses lmice.
   codex-project  Preview or install a Linux profile for codex -p project.
              Start it inside a project. No approvals or shell network access.
+  wrap       Run an allowlisted AI CLI (codex, agy, grok, opencode, pi,
+             cursor-agent, shell) inside a project-scoped Linux Bubblewrap
+             sandbox with an empty in-memory HOME, cleaned environment, and
+             PID isolation. --no-net disables network access, --pass-env VAR
+             forwards one host variable, and -n previews the plan.
   usage      Codex, Claude and Cursor usage windows from the sessions already
              on this device. --json prints schema fluttairbar.usage.v1.
              Never prints tokens, emails or account ids, and never rewrites
@@ -128,6 +134,10 @@ func runCLI(args []string, in io.Reader, out, errOut io.Writer) int {
 	rest := make([]string, 0, len(args)-1)
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
 		if (arg == "--format" || arg == "-o") && i+1 < len(args) && args[i+1] == "json" {
 			rest = append(rest, "--json")
 			i++
@@ -142,6 +152,9 @@ func runCLI(args []string, in io.Reader, out, errOut io.Writer) int {
 		return 0
 	}
 	for _, a := range rest {
+		if a == "--" {
+			break
+		}
 		if a == "--help" || a == "-h" {
 			_, _ = io.WriteString(out, cliHelp())
 			return 0
@@ -154,6 +167,8 @@ func runCLI(args []string, in io.Reader, out, errOut io.Writer) int {
 		return audit.RunPrivacy(rest, in, out, errOut)
 	case "codex-project":
 		return audit.RunCodexProject(rest, in, out, errOut)
+	case "wrap":
+		return audit.RunWrap(rest, in, out, errOut)
 	case "harnesses":
 		return harnesses.Run(rest, in, out, errOut)
 	case "usage":

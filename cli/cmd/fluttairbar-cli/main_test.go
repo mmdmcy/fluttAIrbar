@@ -49,7 +49,7 @@ func TestHelpVersionAndUnknown(t *testing.T) {
 	if code := runCLI([]string{"--help"}, strings.NewReader(""), &out, &errOut); code != 0 {
 		t.Fatalf("--help exit = %d, want 0", code)
 	}
-	for _, want := range []string{"skills", "hooks", "quiz", "conversations", "usage", "harnesses", "privacy", "isolation", "codex-project", "agy"} {
+	for _, want := range []string{"skills", "hooks", "quiz", "conversations", "usage", "harnesses", "privacy", "isolation", "codex-project", "wrap", "agy"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("--help missing %q", want)
 		}
