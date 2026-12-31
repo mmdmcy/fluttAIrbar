@@ -1,5 +1,7 @@
 # Codex CLI
 
+Contents: [Role](#role) · [Files](#files) · [Default path](#default-path) · [OpenRouter path](#openrouter-path) · [Ori path](#ori-path) · [Verification](#verification) · [Maintenance](#maintenance)
+
 ## Role
 
 `codex` is the native OpenAI/Codex agent runtime. It owns the Codex TUI,

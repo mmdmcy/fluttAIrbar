@@ -1,8 +1,10 @@
 # Harness updates, Codex packs and shortcuts
 
+Contents: [Harness updates](#harness-updates) · [Codex capability packs](#codex-capability-packs) · [Optional Codex terminal shortcuts](#optional-codex-terminal-shortcuts) · [OpenRouter notes](#openrouter-notes)
+
 Harnesses are the AI command-line tools fluttAIrbar checks and updates.
 
-### Harness updates
+## Harness updates
 
 The harness view scans only this fixed allowlist: `pi`, `codex`, `claude`,
 `grok`, `cursor-agent`, `opencode`, `fx`, `ori`, `zcode`, and `agy`. It never accepts an
@@ -54,7 +56,7 @@ dependencies retain the age gate; the user's npm configuration is unchanged.
 Codex discovery checks all npm installations visible on PATH and updates each
 outdated copy in its owning prefix, so terminal and tray launches stay current.
 
-#### Background daemon sync
+### Background daemon sync
 
 Codex runs a background app-server daemon that updates itself on an hourly
 schedule, outside npm, so it regularly runs a newer version than the
@@ -77,7 +79,7 @@ The durable local harness context is documented in
 [`docs/harnesses/context.md`](harnesses/context.md), with one runbook per
 harness in [`docs/harnesses/`](harnesses/).
 
-### Codex capability packs
+## Codex capability packs
 
 Open the panel view menu and choose `Capabilities`, then press `Scan`. The
 panel can independently enable or disable standalone skills discovered in
@@ -100,7 +102,7 @@ See [`plugins/pstack/README.md`](../plugins/pstack/README.md) and the
 [`Codex capability research notes`](harnesses/codex-capability-packs.md)
 for the port boundary, categories, attribution, and safety model.
 
-### Optional Codex terminal shortcuts
+## Optional Codex terminal shortcuts
 
 Open the panel view menu, choose `Settings`, and expand `Codex terminal
 shortcuts` if you want the two local shortcuts used by this machine:
@@ -119,7 +121,7 @@ Uninstall are available later; Uninstall removes only fluttAIrbar's files and
 its own PATH block. Codex itself, credentials, and other shell configuration
 are not changed apart from that managed PATH block.
 
-### OpenRouter notes
+## OpenRouter notes
 
 Grok Build may list multiple Inkling entries: `thinkingmachines/inkling` is
 the large paid model, while `thinkingmachines/inkling:free` is its restricted

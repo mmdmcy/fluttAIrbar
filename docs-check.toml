@@ -1,0 +1,2 @@
+# Prompt templates under plugins/ include literal example markdown syntax like [PR #123](url).
+skip = ["plugins/"]

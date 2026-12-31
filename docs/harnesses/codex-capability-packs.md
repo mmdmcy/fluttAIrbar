@@ -1,5 +1,7 @@
 # Codex capability packs
 
+Contents: [Status](#status) · [Decision summary](#decision-summary) · [What Codex actually loads](#what-codex-actually-loads) · [Local verification](#local-verification) · [Original Cursor pstack assessment](#original-cursor-pstack-assessment) · [Implemented fluttAIrbar product shape](#implemented-fluttairbar-product-shape) · [Implementation status and next phases](#implementation-status-and-next-phases) · [Security boundaries](#security-boundaries) · [Decisions and deferred work](#decisions-and-deferred-work) · [Acceptance criteria for v1](#acceptance-criteria-for-v1)
+
 ## Status
 
 Research and implementation notes. Updated 2026-08-31. The app changes only

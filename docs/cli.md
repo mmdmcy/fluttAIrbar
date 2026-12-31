@@ -1,5 +1,7 @@
 # Command line and agent management
 
+Contents: [Linux project sessions](#linux-project-sessions) · [Agent management](#agent-management)
+
 `fluttairbar-cli` reports the harnesses and usage, and manages skills and hooks for each coding agent.
 
 `fluttairbar-cli` is the headless command-line tool. It imports no Flutter
@@ -82,7 +84,7 @@ Exit codes: `0` when the command ran (also when a provider is signed out or
 expired), `1` when an update, a sync or a change failed (or a quiz answer was
 not as expected), `3` when a change needs approval, `64` for wrong usage.
 
-### Linux project sessions
+## Linux project sessions
 
 Preview with `fluttairbar-cli codex-project -n` and install with
 `fluttairbar-cli codex-project -y`. Start `codex -p project` from the
@@ -96,7 +98,7 @@ Avoid starting from a home directory or a parent of multiple repositories.
 The environment-file filters scan up to 12 levels. Keep secrets outside
 the checkout. Review connectors and hooks separately.
 
-### Agent management
+## Agent management
 
 The same command line manages the coding agents on a device: one collection
 of [Agent Skills](https://agentskills.io) linked into every agent, one

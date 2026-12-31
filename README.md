@@ -11,7 +11,7 @@ It never asks for a password or signs in. It reads the local CLI sessions only. 
 - `tool/`: `fluttairbar_cli.dart` (the `fluttairbar-cli` command), `install_linux.sh`, `smoke_codex.dart`, `update_harnesses.dart`.
 - `test/`: Unit tests.
 - `assets/`: Tray and app icons.
-- `docs/`: [Features](docs/features.md), [authentication](docs/auth.md), [run and install](docs/run.md), [harness updates](docs/harness-updates.md), [command line](docs/cli.md), [privacy and platforms](docs/privacy-and-platforms.md), and the harness runbooks in `docs/harnesses/`.
+- `docs/`: [Features](docs/features.md), [authentication](docs/auth.md), [run and install](docs/run.md), [harness updates](docs/harness-updates.md), [command line](docs/cli.md), [privacy and platforms](docs/privacy-and-platforms.md), and [the harness runbooks](docs/harnesses/README.md).
 - `plugins/pstack/`, `skills/fluttairbar/`: A plugin and a skill for coding agents.
 
 

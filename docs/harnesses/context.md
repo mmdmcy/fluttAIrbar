@@ -1,5 +1,7 @@
 # Harness Context Dump
 
+Contents: [Executive summary](#executive-summary) · [Installed harness map](#installed-harness-map) · [Version snapshot](#version-snapshot) · [Configuration flow](#configuration-flow) · [Model policy](#model-policy) · [Approved harness versus accepted client identity](#approved-harness-versus-accepted-client-identity) · [Why the Pi shim exists](#why-the-pi-shim-exists) · [Verification performed](#verification-performed) · [Known non-model findings](#known-non-model-findings) · [Change protocol for future agents](#change-protocol-for-future-agents)
+
 ## Executive summary
 
 The local setup has several AI harnesses and one important adapter layer:
