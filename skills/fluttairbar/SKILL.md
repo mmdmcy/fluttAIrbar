@@ -81,9 +81,9 @@ asked.
 
 ## Not installed?
 
-From a checkout of https://github.com/mmdmcy/fluttAIrbar on Linux:
-`tool/install_linux.sh` (the tray app and `fluttairbar-cli`), or only the
-command line with `flutter pub get` and then `dart compile exe
-tool/fluttairbar_cli.dart -o ~/.local/bin/fluttairbar-cli`. Both need the
-Flutter SDK; the compiled `fluttairbar-cli` does not, so it can be copied to
-a machine without it.
+From a checkout of https://github.com/mmdmcy/fluttAIrbar on Linux, macOS, or
+Windows: build `fluttairbar-cli` directly with Go (`cd cli && CGO_ENABLED=0
+go build -trimpath -o ~/.local/bin/fluttairbar-cli ./cmd/fluttairbar-cli`,
+zero third-party dependencies, no Flutter or Dart SDK required; cross-compiles
+for `linux`, `darwin`, and `windows`). For the Linux desktop tray app plus
+CLI, run `tool/install_linux.sh`.
