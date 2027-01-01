@@ -256,7 +256,11 @@ func runCopy(local cliutil.Local, settings *ConversationSettings, execute bool, 
 		}
 		remote := via.run(local.Home, remoteCLI("conversations pack --format json"+withExclude.String(), otherwise), longTimeout)
 		if err := handlePull(local, via, limit, peer, me, exclude, remote); err != nil {
-			runs = append(runs, newRun(peer, me, "failed", err.Error()))
+			run := newRun(peer, me, "failed", err.Error())
+			if remote.ExitCode == 255 {
+				run["unreachable"] = true
+			}
+			runs = append(runs, run)
 		} else {
 			theirs := parseRemoteReport(remote.Stdout)
 			target := filepath.Join(local.Home, filepath.FromSlash(BackupRoot), peer)
@@ -287,7 +291,11 @@ func runCopy(local cliutil.Local, settings *ConversationSettings, execute bool, 
 			if detail == "" {
 				detail = peer + " did not answer over SSH"
 			}
-			runs = append(runs, newRun(me, peer, "failed", detail))
+			run := newRun(me, peer, "failed", detail)
+			if made.ExitCode == 255 {
+				run["unreachable"] = true
+			}
+			runs = append(runs, run)
 			continue
 		}
 		detail, err := rsyncCopy(local.Home, via, limit, filepath.Join(local.Home, filepath.FromSlash(BackupRoot), me)+"/", fmt.Sprintf("%s:%s/%s/", via.Host, BackupRoot, me), reportExcludedPaths(mine))
@@ -718,7 +726,7 @@ func runWith(local cliutil.Local, opts *cliutil.AgentOptions, in io.Reader, out,
 			failedCount := 0
 			if runs, ok := report["runs"].([]map[string]any); ok {
 				for _, r := range runs {
-					if r["result"] == "failed" {
+					if r["result"] == "failed" && r["unreachable"] != true {
 						failedCount++
 					}
 				}

@@ -1658,15 +1658,44 @@ description = "Antigravity PreToolUse guard"
       expect(report['ok'], isTrue);
     });
 
-    test('conversations copy exits 1 when an executed direction fails', () async {
+    test('conversations copy exits 0 when peer is unreachable and 1 on real failure', () async {
       final root = Directory.systemTemp.createTempSync('fab-copy-fail-');
       addTearDown(() => root.deleteSync(recursive: true));
       final local = tempLocal(root);
       final settingsFile = File('${root.path}/conversations.toml')
         ..writeAsStringSync('[[pair]]\ndevices = ["testbox", "peer"]\n');
-      final failRsh = File('${root.path}/fail-rsh')
+      final offlineRsh = File('${root.path}/offline-rsh')
         ..writeAsStringSync('#!/bin/sh\necho "ssh failed" >&2\nexit 255\n');
-      await Process.run('chmod', ['+x', failRsh.path]);
+      final failRsh = File('${root.path}/fail-rsh')
+        ..writeAsStringSync('#!/bin/sh\necho "permission denied" >&2\nexit 1\n');
+      await Process.run('chmod', ['+x', offlineRsh.path, failRsh.path]);
+
+      final offlineOut = StringBuffer();
+      final offlineCode = await runConversationsCommand(
+        [
+          'copy',
+          '--settings',
+          settingsFile.path,
+          '--rsh',
+          'peer=${offlineRsh.path}',
+          '--format',
+          'json',
+        ],
+        out: offlineOut,
+        err: StringBuffer(),
+        local: local,
+      );
+      expect(offlineCode, 0);
+      final offlineReport =
+          jsonDecode(offlineOut.toString()) as Map<String, Object?>;
+      final offlineRuns =
+          (offlineReport['runs'] as List).cast<Map<String, Object?>>();
+      expect(
+        offlineRuns.every(
+          (r) => r['result'] == 'failed' && r['unreachable'] == true,
+        ),
+        isTrue,
+      );
 
       final out = StringBuffer();
       final code = await runConversationsCommand(

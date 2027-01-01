@@ -1363,6 +1363,7 @@ Future<Map<String, Object?>> copy({
     } on Object catch (error) {
       localError = error;
     }
+    var pullUnreachable = false;
     try {
       final remote = await via.run(
         remoteCli(
@@ -1372,6 +1373,7 @@ Future<Map<String, Object?>> copy({
       );
       final out = '${remote.stdout}';
       if (remote.exitCode == 255) {
+        pullUnreachable = true;
         final detail = '${remote.stderr}'.trim();
         throw ConversationsError(
           detail.isEmpty ? '$peer did not answer over SSH' : detail,
@@ -1417,7 +1419,11 @@ Future<Map<String, Object?>> copy({
         ),
       );
     } on Object catch (error) {
-      runs.add(_run(peer, me, 'failed', '$error'));
+      final run = _run(peer, me, 'failed', '$error');
+      if (pullUnreachable) {
+        run['unreachable'] = true;
+      }
+      runs.add(run);
     }
     if (localError != null) {
       runs.add(_run(me, peer, 'failed', 'packing here: $localError'));
@@ -1434,12 +1440,16 @@ Future<Map<String, Object?>> copy({
       );
       continue;
     }
+    var pushUnreachable = false;
     try {
       final made = await via.run(
         'mkdir -p "\$HOME"/${shellQuote('$backupRoot/$me')}',
         timeout: const Duration(minutes: 1),
       );
       if (made.exitCode != 0) {
+        if (made.exitCode == 255) {
+          pushUnreachable = true;
+        }
         final detail = '${made.stderr}'.trim();
         throw ConversationsError(
           detail.isEmpty ? '$peer did not answer over SSH' : detail,
@@ -1460,7 +1470,11 @@ Future<Map<String, Object?>> copy({
         ),
       );
     } on Object catch (error) {
-      runs.add(_run(me, peer, 'failed', '$error'));
+      final run = _run(me, peer, 'failed', '$error');
+      if (pushUnreachable) {
+        run['unreachable'] = true;
+      }
+      runs.add(run);
     }
   }
   if (execute) {

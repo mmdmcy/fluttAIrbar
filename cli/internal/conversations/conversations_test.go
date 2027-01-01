@@ -289,3 +289,62 @@ devices = ["alpha", "beta"]
 		t.Fatalf("expected exit 64 for invalid exclude, got %d", code)
 	}
 }
+
+func TestCopyExitCodeUnreachableVsFailure(t *testing.T) {
+	local := testLocal(t, "alpha")
+	cfgPath := filepath.Join(local.ConfigHome, "fluttairbar", "conversations.toml")
+	writeFile(t, cfgPath, `[[pair]]
+devices = ["alpha", "beta"]
+`)
+
+	// Unreachable peer over SSH (exit 255) records failed+unreachable and exits 0
+	// so nightly copy timers do not fail when a laptop is asleep.
+	offlineRSH := filepath.Join(t.TempDir(), "offline-rsh")
+	writeFile(t, offlineRSH, "#!/bin/sh\necho 'ssh: connect to host beta port 22: Connection timed out' >&2\nexit 255\n")
+	if err := os.Chmod(offlineRSH, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	opts, err := cliutil.ParseAgentOptions([]string{"copy", "--rsh", "beta=" + offlineRSH, "--format", "json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := runWith(local, opts, strings.NewReader(""), &out, &errOut, nil)
+	if err != nil || code != 0 {
+		t.Fatalf("offline peer copy should exit 0, got code=%d err=%v out=%s", code, err, out.String())
+	}
+	var offlineRes map[string]any
+	if err := json.Unmarshal(out.Bytes(), &offlineRes); err != nil {
+		t.Fatalf("bad offline copy JSON: %v\n%s", err, out.String())
+	}
+	runs, _ := offlineRes["runs"].([]any)
+	if len(runs) != 2 {
+		t.Fatalf("expected 2 runs, got %+v", runs)
+	}
+	for _, item := range runs {
+		r := item.(map[string]any)
+		if r["result"] != "failed" || r["unreachable"] != true {
+			t.Fatalf("expected failed+unreachable run, got %+v", r)
+		}
+	}
+
+	// Non-255 failure (e.g. remote command error) still exits 1.
+	brokenRSH := filepath.Join(t.TempDir(), "broken-rsh")
+	writeFile(t, brokenRSH, "#!/bin/sh\necho 'permission denied' >&2\nexit 1\n")
+	if err := os.Chmod(brokenRSH, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	opts, err = cliutil.ParseAgentOptions([]string{"copy", "--rsh", "beta=" + brokenRSH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err = runWith(local, opts, strings.NewReader(""), &out, &errOut, nil)
+	if err != nil || code != 1 {
+		t.Fatalf("real copy failure should exit 1, got code=%d err=%v", code, err)
+	}
+	if !strings.Contains(errOut.String(), "copy direction(s) failed") {
+		t.Fatalf("expected failure message on stderr, got %q", errOut.String())
+	}
+}

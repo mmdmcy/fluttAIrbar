@@ -638,7 +638,10 @@ Future<int> runConversationsCommand(
         if (!opts.dryRun) {
           final failed = (report['runs'] as List)
               .cast<Map<String, Object?>>()
-              .where((run) => run['result'] == 'failed')
+              .where(
+                (run) =>
+                    run['result'] == 'failed' && run['unreachable'] != true,
+              )
               .length;
           if (failed > 0) {
             exitCode = 1;
