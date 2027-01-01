@@ -252,7 +252,9 @@ fallback shell command that packs there; it must write the same slim copy to
 (`fluttairbar.conversations.v1`) lists the copies held here, the last copy in
 each direction and, in `behind`, each direction that keeps failing with for
 how many days. To copy every night, run `fluttairbar-cli conversations copy`
-from a systemd user timer or cron.
+from a systemd user timer or cron. Unreachable peers (SSH exit 255) are
+recorded as `failed` with `"unreachable": true` so `behind` tracks them while
+`copy` exits 0; real pack or copy errors exit 1.
 
 `exclude` (or `--exclude TEXT`, added to the settings' list) keeps projects
 off the other device, for example an employer's: a project whose path
